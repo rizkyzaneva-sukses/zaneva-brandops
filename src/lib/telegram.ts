@@ -1,12 +1,43 @@
 import { prisma } from './prisma';
 
+export interface TelegramPicRecipient {
+    name: string;
+    chat_id: string;
+}
+
 interface TelegramDestination {
     id: string;
     bot_token: string;
     chat_id: string;
     topic_daily: string | null;
     topic_weekly: string | null;
-    daily_pic_chat_ids: string[];
+    daily_pics: TelegramPicRecipient[];
+}
+
+export function normalizePicRecipients(raw: unknown, legacyDwi?: string | null, legacyKania?: string | null): TelegramPicRecipient[] {
+    const out: TelegramPicRecipient[] = [];
+    const seen = new Set<string>();
+    if (Array.isArray(raw)) {
+        for (const item of raw) {
+            const r = (item || {}) as Record<string, unknown>;
+            const chatId = String(r.chat_id || '').trim();
+            const name = String(r.name || '').trim();
+            if (!chatId || seen.has(chatId)) continue;
+            seen.add(chatId);
+            out.push({ name: name || 'PIC', chat_id: chatId });
+        }
+    }
+    if (out.length === 0) {
+        if (legacyDwi && !seen.has(legacyDwi.trim())) {
+            seen.add(legacyDwi.trim());
+            out.push({ name: 'Kak Dwi', chat_id: legacyDwi.trim() });
+        }
+        if (legacyKania && !seen.has(legacyKania.trim())) {
+            seen.add(legacyKania.trim());
+            out.push({ name: 'Kak Kania', chat_id: legacyKania.trim() });
+        }
+    }
+    return out;
 }
 
 type TelegramSendResult = {
@@ -67,12 +98,16 @@ export async function getActiveDestinations(configIds?: string[]): Promise<Teleg
         chat_id: c.chat_id,
         topic_daily: c.topic_daily,
         topic_weekly: c.topic_weekly,
-        daily_pic_chat_ids: [c.daily_pic_dwi_chat_id, c.daily_pic_kania_chat_id].filter(Boolean) as string[],
+        daily_pics: normalizePicRecipients(c.pic_recipients, c.daily_pic_dwi_chat_id, c.daily_pic_kania_chat_id),
     }));
 }
 
 // Send daily summary to all active destinations, or a scheduled subset.
-export async function sendDailySummary(message: string, picMessage?: string | null, configIds?: string[]): Promise<TelegramSendResult> {
+export async function sendDailySummary(
+    message: string,
+    picMessageOrFactory?: string | ((picNames: string[]) => string | null) | null,
+    configIds?: string[]
+): Promise<TelegramSendResult> {
     const destinations = await getActiveDestinations(configIds);
     let sent = 0;
     let failed = 0;
@@ -92,13 +127,18 @@ export async function sendDailySummary(message: string, picMessage?: string | nu
             groupFailed++;
         }
 
-        if (picMessage) {
-            for (const picChatId of dest.daily_pic_chat_ids) {
-                const picKey = `${dest.bot_token}:${picChatId}`;
+        if (picMessageOrFactory && dest.daily_pics.length > 0) {
+            for (const pic of dest.daily_pics) {
+                const picKey = `${dest.bot_token}:${pic.chat_id}`;
                 if (sentPicKeys.has(picKey)) continue;
                 sentPicKeys.add(picKey);
 
-                const { ok: picOk } = await sendTelegramMessage(dest.bot_token, picChatId, picMessage);
+                const resolvedMsg = typeof picMessageOrFactory === 'function'
+                    ? picMessageOrFactory([pic.name])
+                    : picMessageOrFactory;
+                if (!resolvedMsg) continue;
+
+                const { ok: picOk } = await sendTelegramMessage(dest.bot_token, pic.chat_id, resolvedMsg);
                 if (picOk) {
                     sent++;
                     picSent++;
@@ -133,12 +173,12 @@ export async function sendTestMessage(configId: string): Promise<{ ok: boolean; 
     const config = await prisma.telegramConfig.findUnique({ where: { id: configId } });
     if (!config) return { ok: false, group_ok: false, group_error: 'Config not found', pic_results: [] };
 
-    const testMsg = `✅ <b>Test dari Zaneva BrandOps</b>\n\nKoneksi Telegram berhasil!\nDestinasi: ${config.name}\nWaktu: ${new Date().toLocaleString('id-ID', { timeZone: 'Asia/Bangkok' })}`;
+    const testMsg = `✅ <b>Test dari Zaneva BrandOps</b>\n\nKoneksi Telegram berhasil!\nDestinasi: ${config.name}\nWaktu: ${new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' })} WIB`;
 
     const groupResult = await sendTelegramMessage(config.bot_token, config.chat_id, testMsg, config.topic_daily);
-    const picIds = [config.daily_pic_dwi_chat_id, config.daily_pic_kania_chat_id].filter(Boolean) as string[];
-    const picResults = await Promise.all(picIds.map(picId => sendTelegramMessage(config.bot_token, picId, testMsg)));
-    const pic_results = picIds.map((chat_id, i) => ({ chat_id, ok: picResults[i].ok, error: picResults[i].error }));
+    const pics = normalizePicRecipients(config.pic_recipients, config.daily_pic_dwi_chat_id, config.daily_pic_kania_chat_id);
+    const picResults = await Promise.all(pics.map(pic => sendTelegramMessage(config.bot_token, pic.chat_id, testMsg)));
+    const pic_results = pics.map((pic, i) => ({ chat_id: pic.chat_id, name: pic.name, ok: picResults[i].ok, error: picResults[i].error }));
 
     return { ok: groupResult.ok, group_ok: groupResult.ok, group_error: groupResult.error, pic_results };
 }
@@ -189,6 +229,7 @@ export function formatDailySummary(data: {
 export function formatDailyPicReminder(data: {
     date: string;
     session: DailySprintSession;
+    picNames?: string[];
     brands: {
         name: string;
         users: { name: string; role: string; pagi: boolean; sore: boolean }[];
@@ -199,7 +240,8 @@ export function formatDailyPicReminder(data: {
     const sessionLabel = isMorning ? 'Sprint Pagi' : 'Sprint Sore';
     let totalMissing = 0;
 
-    lines.push(`Halo Kak Dwi & Kak Kania 👋`);
+    const greetingName = data.picNames && data.picNames.length > 0 ? data.picNames.join(' & ') : 'PIC BrandOps';
+    lines.push(`Halo ${greetingName} 👋`);
     lines.push(`Ada tim yang belum isi ${sessionLabel} ya.`);
     lines.push(`📅 ${data.date}`);
     lines.push('');

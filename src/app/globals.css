@@ -287,3 +287,42 @@ textarea.input { resize: vertical; min-height: 80px; }
 @media (max-width: 768px) {
   .card { padding: 14px; }
 }
+
+/* Print / Export PDF */
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #111827 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .main-content {
+    margin-left: 0 !important;
+    overflow: visible !important;
+  }
+  .card {
+    background: #ffffff !important;
+    border: 1px solid #d1d5db !important;
+    color: #111827 !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+    box-shadow: none !important;
+  }
+  .table th {
+    color: #374151 !important;
+    border-bottom: 1px solid #9ca3af !important;
+  }
+  .table td {
+    color: #111827 !important;
+    border-bottom: 1px solid #e5e7eb !important;
+  }
+  .input, textarea.input, select.input {
+    background: #ffffff !important;
+    color: #111827 !important;
+    border: 1px solid #d1d5db !important;
+  }
+  h1, h2, h3, h4 {
+    color: #111827 !important;
+  }
+}

@@ -90,14 +90,24 @@ export function getCurrentWeek(date: Date = getBusinessNow()) {
   };
 }
 
-export function getWeekOptions(monthsBack = 6) {
+export function getPreviousWeek(date: Date = getBusinessNow()) {
+  const current = getCurrentWeek(date);
+  const prevDay = new Date(current.week_start_date.getFullYear(), current.week_start_date.getMonth(), current.week_start_date.getDate() - 1, 12, 0, 0, 0);
+  return getCurrentWeek(prevDay);
+}
+
+export function getWeekOptions(monthsBack = 6, weeksAhead = 0) {
   const weeks: { week_label: string; week_start: string; week_end: string }[] = [];
   const today = getBusinessNow();
   const currentMonth = today.getMonth();
   const currentYear = today.getFullYear();
 
-  // Generate periods from current month going back
-  for (let i = 0; i < monthsBack; i++) {
+  const monthsAhead = weeksAhead > 0 ? Math.ceil(weeksAhead / 4) + 1 : 0;
+
+  // Generate periods from future (if requested) down to monthsBack
+  const allCandidates: { week_label: string; week_start: string; week_end: string; startDate: Date }[] = [];
+
+  for (let i = -monthsAhead; i < monthsBack; i++) {
     const targetMonth = currentMonth - i;
     const y = currentYear + Math.floor(targetMonth / 12);
     const adjustedMonth = ((targetMonth % 12) + 12) % 12;
@@ -116,24 +126,115 @@ export function getWeekOptions(monthsBack = 6) {
       const periodStart = new Date(y, adjustedMonth, pd.start);
       const periodEnd = new Date(y, adjustedMonth, pd.end);
 
-      // Skip future periods
-      if (periodStart > today) continue;
-
       const weekNum = getWeekNumber(periodStart);
       const monthUpper = format(monthDate, 'MMM yyyy', { locale: id }).toUpperCase();
       const label = `W${weekNum} [${pd.start} - ${pd.end} ${monthUpper}]`;
 
-      if (!weeks.find(w => w.week_label === label)) {
-        weeks.push({
+      if (!allCandidates.find(w => w.week_label === label)) {
+        allCandidates.push({
           week_label: label,
           week_start: format(periodStart, 'yyyy-MM-dd'),
           week_end: format(periodEnd, 'yyyy-MM-dd'),
+          startDate: periodStart,
         });
       }
     }
   }
 
+  // Sort newest first
+  allCandidates.sort((a, b) => b.startDate.getTime() - a.startDate.getTime());
+
+  const futurePeriods = allCandidates.filter(w => w.startDate > today).reverse().slice(0, weeksAhead).reverse();
+  const pastAndCurrent = allCandidates.filter(w => w.startDate <= today);
+
+  for (const w of [...futurePeriods, ...pastAndCurrent]) {
+    weeks.push({ week_label: w.week_label, week_start: w.week_start, week_end: w.week_end });
+  }
+
   return weeks;
+}
+
+export interface YearPeriod {
+  month_index: number; // 0-11
+  month_year: string; // YYYY-MM
+  month_label: string;
+  period: number; // 1-4
+  week_label: string;
+  week_start: string;
+  week_end: string;
+}
+
+export function getAllPeriodsForYear(year: number): YearPeriod[] {
+  const out: YearPeriod[] = [];
+  for (let month = 0; month < 12; month++) {
+    const monthDate = new Date(year, month, 1);
+    const lastDay = getDaysInMonth(monthDate);
+    const monthYear = format(monthDate, 'yyyy-MM');
+    const monthLabel = format(monthDate, 'MMMM yyyy', { locale: id });
+    const monthUpper = format(monthDate, 'MMM yyyy', { locale: id }).toUpperCase();
+    const periods = [
+      { p: 1, start: 1, end: 7 },
+      { p: 2, start: 8, end: 14 },
+      { p: 3, start: 15, end: 21 },
+      { p: 4, start: 22, end: lastDay },
+    ];
+    for (const pd of periods) {
+      const periodStart = new Date(year, month, pd.start);
+      const periodEnd = new Date(year, month, pd.end);
+      const weekNum = getWeekNumber(periodStart);
+      out.push({
+        month_index: month,
+        month_year: monthYear,
+        month_label: monthLabel,
+        period: pd.p,
+        week_label: `W${weekNum} [${pd.start} - ${pd.end} ${monthUpper}]`,
+        week_start: format(periodStart, 'yyyy-MM-dd'),
+        week_end: format(periodEnd, 'yyyy-MM-dd'),
+      });
+    }
+  }
+  return out;
+}
+
+export const DEFAULT_MONTHLY_WEIGHTS = [8.33, 8.33, 8.33, 8.33, 8.33, 8.33, 8.33, 8.33, 8.33, 8.33, 8.33, 8.37];
+
+export const SEASONAL_WEIGHT_PRESETS: Record<string, { label: string; weights: number[] }> = {
+  even: {
+    label: 'Rata 12 Bulan (8,33%/bln)',
+    weights: [8.33, 8.33, 8.33, 8.33, 8.33, 8.33, 8.33, 8.33, 8.33, 8.33, 8.33, 8.37],
+  },
+  fashion_id: {
+    label: 'Fashion ID (Peak Ramadhan/Lebaran & Q4)',
+    weights: [7, 10, 14, 11, 7, 7, 7, 7, 7, 7, 8, 8],
+  },
+  growth: {
+    label: 'Growth Bertahap (Naik Tiap Kuartal)',
+    weights: [6, 6.5, 7, 7.5, 8, 8, 8.5, 8.5, 9, 9.5, 10.5, 11],
+  },
+};
+
+export function distributeAnnualToMonthly(annualTarget: number, weights: number[], mode: 'sum' | 'avg'): number[] {
+  if (mode === 'avg') {
+    return Array.from({ length: 12 }, () => annualTarget);
+  }
+  const cleanWeights = weights.length === 12 ? weights : DEFAULT_MONTHLY_WEIGHTS;
+  const weightSum = cleanWeights.reduce((a, b) => a + (Number(b) || 0), 0) || 100;
+  const raw = cleanWeights.map((w) => Math.round((annualTarget * (Number(w) || 0)) / weightSum));
+  // Keep sum exact on last month when annualTarget is an integer >= 12
+  if (annualTarget >= 12 && Math.abs(annualTarget - Math.round(annualTarget)) < 1e-6) {
+    const diff = Math.round(annualTarget) - raw.reduce((a, b) => a + b, 0);
+    raw[11] = Math.max(0, raw[11] + diff);
+  }
+  return raw;
+}
+
+export function distributeMonthlyToPeriods(monthlyTarget: number, mode: 'sum' | 'avg'): number[] {
+  if (mode === 'avg') {
+    return [monthlyTarget, monthlyTarget, monthlyTarget, monthlyTarget];
+  }
+  const base = Math.round(monthlyTarget / 4);
+  const diff = Math.round(monthlyTarget) - base * 4;
+  return [base, base, base, Math.max(0, base + diff)];
 }
 
 export function getMonthOptions(monthsBack = 6) {

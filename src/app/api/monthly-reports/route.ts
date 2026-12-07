@@ -96,12 +96,23 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: 'Hanya report submitted yang bisa di-review' }, { status: 400 });
   }
 
-  const nextStatus = data.status === 'submitted' ? 'submitted' : 'reviewed';
+  const nextStatus =
+    data.status === 'submitted'
+      ? 'submitted'
+      : data.status === 'needs_revision'
+        ? 'needs_revision'
+        : 'reviewed';
+
+  const reviewNotes = typeof data.review_notes === 'string' ? data.review_notes.trim() || null : existing.review_notes;
+
   const report = await prisma.monthlyReport.update({
     where: { id: data.id },
-    data: nextStatus === 'reviewed'
-      ? { status: 'reviewed', reviewed_by: session.user.full_name, reviewed_at: new Date() }
-      : { status: 'submitted', reviewed_by: null, reviewed_at: null },
+    data:
+      nextStatus === 'reviewed'
+        ? { status: 'reviewed', reviewed_by: session.user.full_name, reviewed_at: new Date(), review_notes: reviewNotes }
+        : nextStatus === 'needs_revision'
+          ? { status: 'needs_revision', reviewed_by: session.user.full_name, reviewed_at: new Date(), review_notes: reviewNotes }
+          : { status: 'submitted', reviewed_by: null, reviewed_at: null, review_notes: reviewNotes },
   });
 
   return NextResponse.json(report);

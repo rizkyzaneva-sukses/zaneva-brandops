@@ -7,13 +7,15 @@ import { SessionUser } from '@/lib/session';
 import { ROLE_LABELS, ROLE_CLASS, canAccess } from '@/lib/utils';
 
 const NAV_ITEMS = [
-  { path: '/', label: 'Dashboard', icon: '⬛', roles: ['all'] },
+  { path: '/dashboard', label: 'Dashboard', icon: '⬛', roles: ['all'] },
   { path: '/standup', label: 'Daily Sprint', icon: '⚡', roles: ['all'] },
   { path: '/reports', label: 'Laporan Harian', icon: '📄', roles: ['all'] },
   { path: '/weekly-report', label: 'Weekly Report', icon: '📅', roles: ['owner', 'admin', 'brand_manager'] },
   { path: '/monthly-report', label: 'Monthly Report', icon: '📊', roles: ['owner', 'admin', 'brand_manager'] },
+  { path: '/annual-target', label: 'Target Tahunan', icon: '🏆', roles: ['owner', 'admin', 'brand_manager'] },
   { path: '/kpi-target', label: 'Target KPI', icon: '🎯', roles: ['owner', 'admin'] },
   { path: '/kpi-monitor', label: 'Monitor KPI', icon: '📈', roles: ['owner', 'admin', 'brand_manager'] },
+  { path: '/action-tracker', label: 'Action Tracker', icon: '✅', roles: ['owner', 'admin', 'brand_manager'] },
   { path: '/portfolio', label: 'Portfolio', icon: '🏢', roles: ['owner', 'admin'] },
   { path: '/standup-history', label: 'History Sprint', icon: '🕐', roles: ['all'] },
   { path: '/individual-report', label: 'Laporan Kinerja', icon: '👥', roles: ['owner', 'admin', 'brand_manager'] },
@@ -96,7 +98,10 @@ export default function AppShell({ user, children }: { user: SessionUser; childr
       {/* Navigation */}
       <nav style={{ flex: 1, padding: '12px 10px', overflowY: 'auto' }}>
         {visibleNav.map(item => {
-          const isActive = item.path === '/' ? pathname === '/' : pathname.startsWith(item.path);
+          const isActive =
+            item.path === '/dashboard'
+              ? pathname === '/' || pathname === '/dashboard'
+              : pathname.startsWith(item.path);
           return (
             <Link
               key={item.path}
@@ -135,24 +140,24 @@ export default function AppShell({ user, children }: { user: SessionUser; childr
   return (
     <div style={{ display: 'flex', minHeight: '100vh', background: 'var(--bg-base)' }}>
       {/* Desktop Sidebar */}
-      <aside style={{ width: 220, flexShrink: 0, background: 'var(--bg-surface)', borderRight: '1px solid var(--border)', position: 'fixed', top: 0, left: 0, bottom: 0, zIndex: 100, display: 'none' }} className="sidebar-desktop">
+      <aside style={{ width: 220, flexShrink: 0, background: 'var(--bg-surface)', borderRight: '1px solid var(--border)', position: 'fixed', top: 0, left: 0, bottom: 0, zIndex: 100, display: 'none' }} className="sidebar-desktop no-print">
         <SidebarContent />
       </aside>
 
       {/* Mobile Overlay */}
       {sidebarOpen && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 200 }} onClick={() => setSidebarOpen(false)} />
+        <div className="no-print" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 200 }} onClick={() => setSidebarOpen(false)} />
       )}
 
       {/* Mobile Sidebar */}
-      <aside style={{ position: 'fixed', top: 0, left: sidebarOpen ? 0 : -260, bottom: 0, width: 240, background: 'var(--bg-surface)', borderRight: '1px solid var(--border)', zIndex: 300, transition: 'left 0.3s ease' }}>
+      <aside className="no-print" style={{ position: 'fixed', top: 0, left: sidebarOpen ? 0 : -260, bottom: 0, width: 240, background: 'var(--bg-surface)', borderRight: '1px solid var(--border)', zIndex: 300, transition: 'left 0.3s ease' }}>
         <SidebarContent />
       </aside>
 
       {/* Main */}
       <main style={{ flex: 1, minHeight: '100vh', overflowX: 'hidden' }} className="main-content">
         {/* Mobile header */}
-        <header style={{ position: 'sticky', top: 0, zIndex: 50, background: 'var(--bg-surface)', borderBottom: '1px solid var(--border)', padding: '0 16px', height: 52, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }} className="mobile-header">
+        <header style={{ position: 'sticky', top: 0, zIndex: 50, background: 'var(--bg-surface)', borderBottom: '1px solid var(--border)', padding: '0 16px', height: 52, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }} className="mobile-header no-print">
           <button onClick={() => setSidebarOpen(true)} style={{ background: 'none', border: 'none', color: 'var(--text-primary)', cursor: 'pointer', fontSize: 20, padding: '4px 8px' }}>☰</button>
           <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--gold)' }}>ZANEVA BrandOps</span>
           <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{user.full_name.split(' ')[0]}</div>

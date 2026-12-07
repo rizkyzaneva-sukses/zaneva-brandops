@@ -1,9 +1,9 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { getStandupQuestions, getDailyLogConfig, CONTENT_STATUS_OPTIONS } from '@/lib/standupConfig';
-import { getCurrentWeek, formatCurrency, parseNum } from '@/lib/utils';
+import { getStandupQuestions, getDailyLogConfig, CONTENT_STATUS_OPTIONS, type StandupSection } from '@/lib/standupConfig';
+import { getCurrentWeek, formatCurrency, formatIdInput, parseNum, getBusinessDateISO, parseBusinessDate } from '@/lib/utils';
 import Link from 'next/link';
 
 interface User {
@@ -45,9 +45,32 @@ function extractContentLog(dailyLog: Record<string, unknown>) {
 }
 
 export default function StandupPage() {
+  return (
+    <Suspense fallback={<div style={{ padding: 40, color: 'var(--text-muted)' }}>Memuat Daily Sprint...</div>}>
+      <StandupContent />
+    </Suspense>
+  );
+}
+
+function getDateOffsetISO(baseISO: string, daysDelta: number): string {
+  const d = parseBusinessDate(baseISO);
+  d.setDate(d.getDate() + daysDelta);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function StandupContent() {
   const searchParams = useSearchParams();
   const [user, setUser] = useState<User | null>(null);
   const [tab, setTab] = useState<'pagi' | 'sore'>(searchParams.get('tab') === 'sore' ? 'sore' : 'pagi');
+  const today = getBusinessDateISO();
+  const [selectedDate, setSelectedDate] = useState<string>(today);
+  const dateOptions = [
+    { iso: today, label: `Hari Ini (${today})` },
+    { iso: getDateOffsetISO(today, -1), label: `Kemarin / H-1 (${getDateOffsetISO(today, -1)})` },
+    { iso: getDateOffsetISO(today, -2), label: `2 Hari Lalu / H-2 (${getDateOffsetISO(today, -2)})` },
+  ];
+  const isBackdate = selectedDate !== today;
+
   const [todayStandups, setTodayStandups] = useState<Standup[]>([]);
   const [yesterdayStandup, setYesterdayStandup] = useState<Standup | null>(null);
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -59,20 +82,8 @@ export default function StandupPage() {
   const [showFeedback, setShowFeedback] = useState(false);
   const [recapOpen, setRecapOpen] = useState(false);
   const [dynamicLogFields, setDynamicLogFields] = useState<any[] | null>(null);
+  const [customSections, setCustomSections] = useState<StandupSection[] | null>(null);
   const [isEditingSubmitted, setIsEditingSubmitted] = useState(false);
-
-  // Business date Asia/Jakarta (YYYY-MM-DD) — same as dashboard & KPI periods
-  const today = (() => {
-    try {
-      return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
-    } catch {
-      const now = new Date();
-      const y = now.getFullYear();
-      const m = String(now.getMonth() + 1).padStart(2, '0');
-      const d = String(now.getDate()).padStart(2, '0');
-      return `${y}-${m}-${d}`;
-    }
-  })();
 
   const showToast = (msg: string, type: 'success' | 'error' = 'success') => {
     setToast({ msg, type });
@@ -89,7 +100,7 @@ export default function StandupPage() {
 
   const fetchStandups = useCallback(async (userId?: string) => {
     if (!userId) return;
-    const res = await fetch(`/api/standups?user_id=${userId}&date=${today}`);
+    const res = await fetch(`/api/standups?user_id=${userId}&date=${selectedDate}`);
     if (res.ok) {
       const data = await res.json();
       setTodayStandups(data);
@@ -104,20 +115,22 @@ export default function StandupPage() {
           setDailyLog(existingDailyLog);
           setContentLog(extractContentLog(existingDailyLog));
         }
+      } else {
+        setAnswers({});
+        setDailyLog({});
+        setContentLog({});
       }
       setIsEditingSubmitted(false);
     }
 
-    // Yesterday standup (sore) - use local date
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-    const yd = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
+    // Previous day standup (sore)
+    const yd = getDateOffsetISO(selectedDate, -1);
     const res2 = await fetch(`/api/standups?user_id=${userId}&date=${yd}&session=sore`);
     if (res2.ok) {
       const data2 = await res2.json();
       setYesterdayStandup(data2[0] || null);
     }
-  }, [today, tab]);
+  }, [selectedDate, tab]);
 
   const fetchDynamicKpis = useCallback(async (brandId: string, role: string) => {
     try {
@@ -161,13 +174,24 @@ export default function StandupPage() {
     if (user) {
       fetchStandups(user.id);
       if (user.brand_id) fetchDynamicKpis(user.brand_id, user.role);
+      const brandParam = user.brand_id ? `&brand_id=${user.brand_id}` : '';
+      fetch(`/api/standup-configs?role=${user.role}&session=${tab}${brandParam}`)
+        .then(r => (r.ok ? r.json() : null))
+        .then(d => {
+          if (d?.sections && Array.isArray(d.sections) && d.sections.length > 0) {
+            setCustomSections(d.sections);
+          } else {
+            setCustomSections(null);
+          }
+        })
+        .catch(() => setCustomSections(null));
     }
-  }, [user, tab, fetchStandups, fetchDynamicKpis]);
+  }, [user, tab, selectedDate, fetchStandups, fetchDynamicKpis]);
 
   const currentStandup = todayStandups.find(s => s.session === tab);
   const isSubmitted = currentStandup?.status === 'submitted';
   const canEdit = !!user; // semua role bisa edit sprint sendiri
-  const sections = user ? getStandupQuestions(user.role, tab) : [];
+  const sections = customSections || (user ? getStandupQuestions(user.role, tab) : []);
 
   // Daily Log Config: prioritize dynamic KPI fields from KPI Config (per role)
   // Only fall back to hardcoded config if dynamic fetch hasn't completed yet (null)
@@ -215,7 +239,7 @@ export default function StandupPage() {
 
       const payload = {
         session: tab,
-        standup_date: today,
+        standup_date: selectedDate,
         answers,
         daily_log: tab === 'sore' ? dailyLogData : {},
         status,
@@ -279,10 +303,37 @@ export default function StandupPage() {
   return (
     <div style={{ maxWidth: 800, margin: '0 auto' }}>
       {/* Header */}
-      <div style={{ marginBottom: 24 }}>
-        <h1 style={{ fontSize: 24, fontWeight: 700, marginBottom: 4 }}>Daily Sprint</h1>
-        <p style={{ color: 'var(--text-secondary)', fontSize: 14 }}>{new Date().toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12, marginBottom: 20 }}>
+        <div>
+          <h1 style={{ fontSize: 24, fontWeight: 700, marginBottom: 4 }}>Daily Sprint</h1>
+          <p style={{ color: 'var(--text-secondary)', fontSize: 14 }}>
+            {parseBusinessDate(selectedDate).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+          </p>
+        </div>
+        <div>
+          <label style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)', marginBottom: 4, fontWeight: 600 }}>Tanggal Sprint (Max H-2 Susulan)</label>
+          <select
+            className="input"
+            style={{ width: 'auto', fontSize: 13 }}
+            value={selectedDate}
+            onChange={(e) => {
+              setSelectedDate(e.target.value);
+              setShowFeedback(false);
+              setIsEditingSubmitted(false);
+            }}
+          >
+            {dateOptions.map((opt) => (
+              <option key={opt.iso} value={opt.iso}>{opt.label}</option>
+            ))}
+          </select>
+        </div>
       </div>
+
+      {isBackdate && (
+        <div style={{ padding: '10px 14px', background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.35)', borderRadius: 10, marginBottom: 18, fontSize: 13, color: '#FCD34D' }}>
+          📌 <b>Mode Input Susulan</b> — Anda sedang mengisi/merevisi Daily Sprint untuk tanggal <b>{selectedDate}</b>.
+        </div>
+      )}
 
       {/* Tab Toggle */}
       <div style={{ display: 'flex', gap: 8, marginBottom: 24, background: 'var(--bg-surface)', padding: 4, borderRadius: 10, width: 'fit-content', border: '1px solid var(--border)' }}>
@@ -425,15 +476,37 @@ export default function StandupPage() {
                       <tr key={row.key}>
                         <td style={{ padding: '10px 12px', fontSize: 13, color: 'var(--text-secondary)', borderBottom: '1px solid var(--border-subtle)' }}>{row.label}</td>
                         <td style={{ padding: '6px 12px', borderBottom: '1px solid var(--border-subtle)' }}>
-                          <input
-                            className="input"
-                            type={row.unit === 'text' ? 'text' : 'number'}
-                            placeholder={row.placeholder || (row.unit === 'currency' ? 'Rp' : '0')}
-                            disabled={isSubmitted && !isEditingSubmitted}
-                            value={dailyLog[row.key] || ''}
-                            onChange={e => setDailyLog(p => ({ ...p, [row.key]: e.target.value }))}
-                            style={{ minWidth: 120 }}
-                          />
+                          {row.unit === 'currency' ? (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                              <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Rp</span>
+                              <input
+                                className="input"
+                                type="text"
+                                inputMode="decimal"
+                                placeholder={row.placeholder || '0'}
+                                disabled={isSubmitted && !isEditingSubmitted}
+                                value={formatIdInput(dailyLog[row.key] || '')}
+                                onChange={e => {
+                                  const raw = e.target.value;
+                                  if (raw !== '' && !/^[\d.,\s]*$/.test(raw)) return;
+                                  const stored = raw.trim() === '' ? '' : String(parseNum(raw));
+                                  setDailyLog(p => ({ ...p, [row.key]: stored }));
+                                }}
+                                style={{ minWidth: 120, fontVariantNumeric: 'tabular-nums' }}
+                              />
+                            </div>
+                          ) : (
+                            <input
+                              className="input"
+                              type={row.unit === 'text' ? 'text' : 'number'}
+                              step="any"
+                              placeholder={row.placeholder || '0'}
+                              disabled={isSubmitted && !isEditingSubmitted}
+                              value={dailyLog[row.key] || ''}
+                              onChange={e => setDailyLog(p => ({ ...p, [row.key]: e.target.value }))}
+                              style={{ minWidth: 120 }}
+                            />
+                          )}
                         </td>
                         <td style={{ padding: '6px 12px', borderBottom: '1px solid var(--border-subtle)' }}>
                           <input

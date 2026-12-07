@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { formatDateShort } from '@/lib/utils';
+import { formatDateShort, getBusinessDateISO } from '@/lib/utils';
 
 interface Report { id: string; title: string; content: string; category: string; status: string; report_date: string; submitted_by_name: string | null; submitted_by_role: string | null; brand_name: string; brand_id: string; }
 interface User { id: string; role: string; brand_id: string | null; brand_name: string | null; full_name: string; }
@@ -27,7 +27,7 @@ export default function ReportsPage() {
   const [filterBrand, setFilterBrand] = useState('');
   const [filterCat, setFilterCat] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
-  const [form, setForm] = useState({ title: '', content: '', category: 'general', report_date: new Date().toISOString().split('T')[0] });
+  const [form, setForm] = useState({ title: '', content: '', category: 'general', report_date: getBusinessDateISO() });
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState('');
 
@@ -61,7 +61,7 @@ export default function ReportsPage() {
     if (res.ok) {
       showToast(status === 'submitted' ? '✅ Laporan disubmit!' : '💾 Draft tersimpan');
       setModal(null);
-      setForm({ title: '', content: '', category: 'general', report_date: new Date().toISOString().split('T')[0] });
+      setForm({ title: '', content: '', category: 'general', report_date: getBusinessDateISO() });
       fetchReports();
     }
   }
@@ -93,7 +93,7 @@ export default function ReportsPage() {
           <h1 style={{ fontSize: 24, fontWeight: 700, marginBottom: 4 }}>Laporan Harian</h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: 14 }}>Dokumentasi aktivitas harian per divisi</p>
         </div>
-        <button className="btn btn-primary" onClick={() => { setForm({ title: '', content: '', category: 'general', report_date: new Date().toISOString().split('T')[0] }); setModal('create'); }}>
+        <button className="btn btn-primary" onClick={() => { setForm({ title: '', content: '', category: 'general', report_date: getBusinessDateISO() }); setModal('create'); }}>
           + Buat Laporan
         </button>
       </div>

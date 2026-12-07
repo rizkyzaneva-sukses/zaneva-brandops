@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { DailySprintSession, DEFAULT_DAILY_SCHEDULE, parseDailySchedule } from '@/lib/telegramSchedule';
+import { DailySprintSession, DEFAULT_DAILY_SCHEDULE, isActiveWeekday, parseDailySchedule } from '@/lib/telegramSchedule';
 
 const WEEKLY_REPORT_DAY = 1; // Monday
 const DEFAULT_WEEKLY_REPORT_TIME = '10:30';
@@ -68,7 +68,7 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const secret = searchParams.get('secret');
 
-    if (secret !== process.env.CRON_SECRET) {
+    if (!process.env.CRON_SECRET || secret !== process.env.CRON_SECRET) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
@@ -119,17 +119,20 @@ export async function GET(req: NextRequest) {
 
     for (const config of configs) {
         const dailySchedule = parseDailySchedule(config.schedule_daily);
+        const dailyActiveToday = isActiveWeekday(currentWeekday, config.active_days);
 
-        for (const session of ['pagi', 'sore'] as const) {
-            const scheduledTime = dailySchedule[session];
-            if (!isDueWithinWindow(scheduledTime, currentMinutes, toleranceMinutes)) continue;
+        if (dailyActiveToday) {
+            for (const session of ['pagi', 'sore'] as const) {
+                const scheduledTime = dailySchedule[session];
+                if (!isDueWithinWindow(scheduledTime, currentMinutes, toleranceMinutes)) continue;
 
-            const deliveryKey = `daily:${currentDateKey}:${session}:${config.id}`;
-            const reserved = await reserveDelivery(deliveryKey, 'daily-summary', [config.id], getScheduledUtcFromWib(wibTime, scheduledTime));
-            if (!reserved) continue;
+                const deliveryKey = `daily:${currentDateKey}:${session}:${config.id}`;
+                const reserved = await reserveDelivery(deliveryKey, 'daily-summary', [config.id], getScheduledUtcFromWib(wibTime, scheduledTime));
+                if (!reserved) continue;
 
-            dailyConfigIdsBySession[session].add(config.id);
-            dailyDeliveryKeysBySession[session].push(deliveryKey);
+                dailyConfigIdsBySession[session].add(config.id);
+                dailyDeliveryKeysBySession[session].push(deliveryKey);
+            }
         }
 
         // Check weekly schedule — Monday only

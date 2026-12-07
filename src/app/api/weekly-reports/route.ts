@@ -183,7 +183,7 @@ export async function POST(req: NextRequest) {
   return NextResponse.json(report);
 }
 
-/** Owner/admin mark weekly report as reviewed */
+/** Owner/admin mark weekly report as reviewed or needs_revision with optional notes */
 export async function PATCH(req: NextRequest) {
   const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
   if (!session.user || !['owner', 'admin'].includes(session.user.role)) {
@@ -196,15 +196,26 @@ export async function PATCH(req: NextRequest) {
   const existing = await prisma.weeklyReport.findUnique({ where: { id: data.id } });
   if (!existing) return NextResponse.json({ error: 'Tidak ditemukan' }, { status: 404 });
   if (existing.status === 'draft') {
-    return NextResponse.json({ error: 'Hanya report submitted yang bisa di-review' }, { status: 400 });
+    return NextResponse.json({ error: 'Hanya report submitted/needs_revision yang bisa di-review' }, { status: 400 });
   }
 
-  const nextStatus = data.status === 'submitted' ? 'submitted' : 'reviewed';
+  const nextStatus =
+    data.status === 'submitted'
+      ? 'submitted'
+      : data.status === 'needs_revision'
+        ? 'needs_revision'
+        : 'reviewed';
+
+  const reviewNotes = typeof data.review_notes === 'string' ? data.review_notes.trim() || null : existing.review_notes;
+
   const report = await prisma.weeklyReport.update({
     where: { id: data.id },
-    data: nextStatus === 'reviewed'
-      ? { status: 'reviewed', reviewed_by: session.user.full_name, reviewed_at: new Date() }
-      : { status: 'submitted', reviewed_by: null, reviewed_at: null },
+    data:
+      nextStatus === 'reviewed'
+        ? { status: 'reviewed', reviewed_by: session.user.full_name, reviewed_at: new Date(), review_notes: reviewNotes }
+        : nextStatus === 'needs_revision'
+          ? { status: 'needs_revision', reviewed_by: session.user.full_name, reviewed_at: new Date(), review_notes: reviewNotes }
+          : { status: 'submitted', reviewed_by: null, reviewed_at: null, review_notes: reviewNotes },
   });
 
   return NextResponse.json(report);

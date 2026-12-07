@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getIronSession } from 'iron-session';
 import { cookies } from 'next/headers';
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { sessionOptions, SessionData } from '@/lib/session';
-import { sendTestMessage } from '@/lib/telegram';
-import { parseDailySchedule, serializeDailySchedule } from '@/lib/telegramSchedule';
+import { normalizePicRecipients, sendTestMessage } from '@/lib/telegram';
+import { parseActiveDays, parseDailySchedule, serializeActiveDays, serializeDailySchedule } from '@/lib/telegramSchedule';
 
 // GET - List all telegram configs
 export async function GET() {
@@ -28,23 +29,56 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { id, name, bot_token, chat_id, topic_daily, topic_weekly, daily_pic_dwi_chat_id, daily_pic_kania_chat_id, is_active, schedule_daily, schedule_weekly } = body;
+    const {
+        id,
+        name,
+        bot_token,
+        chat_id,
+        topic_daily,
+        topic_weekly,
+        daily_pic_dwi_chat_id,
+        daily_pic_kania_chat_id,
+        pic_recipients,
+        active_days,
+        is_active,
+        schedule_daily,
+        schedule_weekly,
+    } = body;
 
     if (!name || !bot_token || !chat_id) {
         return NextResponse.json({ error: 'name, bot_token, dan chat_id wajib diisi' }, { status: 400 });
     }
 
     const normalizedScheduleDaily = serializeDailySchedule(parseDailySchedule(schedule_daily));
+    const normalizedPics = normalizePicRecipients(pic_recipients, daily_pic_dwi_chat_id, daily_pic_kania_chat_id);
+    const normalizedActiveDays = serializeActiveDays(
+        Array.isArray(active_days) ? active_days : parseActiveDays(active_days)
+    );
+
+    const dataPayload = {
+        name,
+        bot_token,
+        chat_id,
+        topic_daily: topic_daily || null,
+        topic_weekly: topic_weekly || null,
+        daily_pic_dwi_chat_id: daily_pic_dwi_chat_id || normalizedPics[0]?.chat_id || null,
+        daily_pic_kania_chat_id: daily_pic_kania_chat_id || normalizedPics[1]?.chat_id || null,
+        pic_recipients: normalizedPics as unknown as Prisma.InputJsonValue,
+        active_days: normalizedActiveDays,
+        is_active: is_active ?? true,
+        schedule_daily: normalizedScheduleDaily,
+        schedule_weekly: schedule_weekly || '10:30',
+    };
 
     if (id) {
         const updated = await prisma.telegramConfig.update({
             where: { id },
-            data: { name, bot_token, chat_id, topic_daily: topic_daily || null, topic_weekly: topic_weekly || null, daily_pic_dwi_chat_id: daily_pic_dwi_chat_id || null, daily_pic_kania_chat_id: daily_pic_kania_chat_id || null, is_active: is_active ?? true, schedule_daily: normalizedScheduleDaily, schedule_weekly: schedule_weekly || '10:30' },
+            data: dataPayload,
         });
         return NextResponse.json(updated);
     } else {
         const created = await prisma.telegramConfig.create({
-            data: { name, bot_token, chat_id, topic_daily: topic_daily || null, topic_weekly: topic_weekly || null, daily_pic_dwi_chat_id: daily_pic_dwi_chat_id || null, daily_pic_kania_chat_id: daily_pic_kania_chat_id || null, is_active: is_active ?? true, schedule_daily: normalizedScheduleDaily, schedule_weekly: schedule_weekly || '10:30' },
+            data: dataPayload,
         });
         return NextResponse.json(created);
     }

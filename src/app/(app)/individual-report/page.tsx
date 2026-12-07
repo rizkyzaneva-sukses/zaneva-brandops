@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { formatDateShort, ROLE_LABELS, ROLE_CLASS } from '@/lib/utils';
+import { formatDateShort, getBusinessDateISO, parseBusinessDate, ROLE_LABELS, ROLE_CLASS } from '@/lib/utils';
 
 interface UserStat { user_id: string; user_name: string; user_role: string; brand_name: string; total: number; pagi: number; sore: number; complete: number; compliance: number; }
 interface Brand { id: string; name: string; }
@@ -10,10 +10,12 @@ export default function IndividualReportPage() {
   const [brands, setBrands] = useState<Brand[]>([]);
   const [filterBrand, setFilterBrand] = useState('');
   const [dateFrom, setDateFrom] = useState(() => {
-    const d = new Date(); d.setDate(d.getDate() - 29);
-    return d.toISOString().split('T')[0];
+    const d = parseBusinessDate(getBusinessDateISO());
+    d.setDate(d.getDate() - 29);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   });
-  const [dateTo, setDateTo] = useState(() => new Date().toISOString().split('T')[0]);
+  const [dateTo, setDateTo] = useState(() => getBusinessDateISO());
+  const [workWeekMode, setWorkWeekMode] = useState<'6days' | '5days'>('6days');
   const [stats, setStats] = useState<UserStat[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedUser, setSelectedUser] = useState<string | null>(null);
@@ -27,12 +29,28 @@ export default function IndividualReportPage() {
     setLoading(true);
     let url = `/api/standups?date_from=${dateFrom}&date_to=${dateTo}&status=submitted`;
     if (filterBrand) url += `&brand_id=${filterBrand}`;
-    const res = await fetch(url);
+    const [res, usersRes] = await Promise.all([fetch(url), fetch('/api/users')]);
     const standups = await res.json();
+    const allUsers = usersRes.ok ? await usersRes.json() : [];
 
-    // Group by user
+    // Seed userMap with ALL active non-owner/admin users so 0% compliance members are never hidden
     const userMap: Record<string, { user_name: string; user_role: string; brand_name: string; pagi: Set<string>; sore: Set<string> }> = {};
-    standups.forEach((s: { user_id: string; user_name: string; user_role: string; brand_name: string; session: string; standup_date: string }) => {
+    if (Array.isArray(allUsers)) {
+      for (const u of allUsers as { id: string; full_name: string; role: string; brand_id: string | null; brand_name: string | null; is_active: boolean }[]) {
+        if (!u.is_active) continue;
+        if (['owner', 'admin'].includes(u.role)) continue;
+        if (filterBrand && u.brand_id !== filterBrand) continue;
+        userMap[u.id] = {
+          user_name: u.full_name,
+          user_role: u.role,
+          brand_name: u.brand_name || '—',
+          pagi: new Set(),
+          sore: new Set(),
+        };
+      }
+    }
+
+    (Array.isArray(standups) ? standups : []).forEach((s: { user_id: string; user_name: string; user_role: string; brand_name: string; session: string; standup_date: string }) => {
       if (!userMap[s.user_id]) {
         userMap[s.user_id] = { user_name: s.user_name, user_role: s.user_role, brand_name: s.brand_name, pagi: new Set(), sore: new Set() };
       }
@@ -41,12 +59,15 @@ export default function IndividualReportPage() {
       else if (s.session === 'sore') userMap[s.user_id].sore.add(dateStr);
     });
 
-    // Calculate working days in range
+    // Calculate working days in range (6 days Mon-Sat or 5 days Mon-Fri)
     let workDays = 0;
-    const from = new Date(dateFrom);
-    const to = new Date(dateTo);
+    const from = parseBusinessDate(dateFrom);
+    const to = parseBusinessDate(dateTo);
     for (let d = new Date(from); d <= to; d.setDate(d.getDate() + 1)) {
-      if (d.getDay() !== 0 && d.getDay() !== 6) workDays++;
+      const dow = d.getDay();
+      if (dow === 0) continue; // Sunday off
+      if (workWeekMode === '5days' && dow === 6) continue; // Saturday off in 5-day mode
+      workDays++;
     }
 
     const result: UserStat[] = Object.entries(userMap).map(([uid, u]) => {
@@ -110,6 +131,13 @@ export default function IndividualReportPage() {
           <div>
             <label style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)', marginBottom: 4, fontWeight: 600, textTransform: 'uppercase' }}>Sampai Tanggal</label>
             <input className="input" type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} />
+          </div>
+          <div>
+            <label style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)', marginBottom: 4, fontWeight: 600, textTransform: 'uppercase' }}>Hari Kerja</label>
+            <select className="input" style={{ width: 'auto' }} value={workWeekMode} onChange={e => setWorkWeekMode(e.target.value as '6days' | '5days')}>
+              <option value="6days">Sen–Sab (6 hari)</option>
+              <option value="5days">Sen–Jum (5 hari)</option>
+            </select>
           </div>
           <button className="btn btn-primary" onClick={fetchStats} disabled={loading}>
             {loading ? 'Memuat...' : '🔍 Analisis'}

@@ -1,7 +1,8 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { getCurrentWeek, getWeekOptions, formatNum } from '@/lib/utils';
+import Link from 'next/link';
+import { getCurrentWeek, getWeekOptions, formatNum, formatIdInput, parseNum, getBusinessDateISO } from '@/lib/utils';
 
 interface Brand { id: string; name: string; }
 interface KpiItem { id: string; name: string; unit: string; category: string; order_num: number; }
@@ -10,7 +11,8 @@ interface ExistingTarget { kpi_item_id: string; target_value: number; }
 
 export default function KpiTargetPage() {
   const week = getCurrentWeek();
-  const weekOptions = getWeekOptions(6);
+  const weekOptions = getWeekOptions(6, 4);
+  const todayISO = getBusinessDateISO();
 
   const [brands, setBrands] = useState<Brand[]>([]);
   const [selectedBrand, setSelectedBrand] = useState('');
@@ -82,7 +84,7 @@ export default function KpiTargetPage() {
         week_label: selectedWeek,
         week_start_date: selectedWeekData.week_start,
         week_end_date: selectedWeekData.week_end,
-        target_value: parseFloat(targets[c.kpi_item_id] || '0'),
+        target_value: parseNum(targets[c.kpi_item_id] || '0'),
       }));
 
     const res = await fetch('/api/kpi-targets', {
@@ -100,9 +102,12 @@ export default function KpiTargetPage() {
 
   return (
     <div style={{ maxWidth: 900 }}>
-      <div style={{ marginBottom: 24 }}>
-        <h1 style={{ fontSize: 24, fontWeight: 700, marginBottom: 4 }}>Target KPI</h1>
-        <p style={{ color: 'var(--text-secondary)', fontSize: 14 }}>Set target KPI mingguan per brand</p>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 24, flexWrap: 'wrap', gap: 12 }}>
+        <div>
+          <h1 style={{ fontSize: 24, fontWeight: 700, marginBottom: 4 }}>Target KPI</h1>
+          <p style={{ color: 'var(--text-secondary)', fontSize: 14 }}>Set target KPI mingguan per brand (mendukung hingga +4 periode ke depan)</p>
+        </div>
+        <Link href="/annual-target" className="btn btn-secondary btn-sm">🏆 Atur Target Tahunan &amp; Cascade →</Link>
       </div>
 
       {/* Selectors */}
@@ -117,7 +122,11 @@ export default function KpiTargetPage() {
           <div>
             <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Minggu</label>
             <select className="input" value={selectedWeek} onChange={e => setSelectedWeek(e.target.value)}>
-              {weekOptions.map(w => <option key={w.week_label} value={w.week_label}>{w.week_label}</option>)}
+              {weekOptions.map(w => (
+                <option key={w.week_label} value={w.week_label}>
+                  {w.week_label}{w.week_start > todayISO ? ' (Akan Datang)' : w.week_label === week.week_label ? ' (Minggu Ini)' : ''}
+                </option>
+              ))}
             </select>
           </div>
         </div>
@@ -152,14 +161,23 @@ export default function KpiTargetPage() {
                 </td>
                 <td style={{ color: 'var(--text-muted)', fontSize: 12, textTransform: 'capitalize' }}>{config.kpi_item.unit}</td>
                 <td>
-                  <input
-                    className="input"
-                    type="number"
-                    value={targets[config.kpi_item_id] || ''}
-                    onChange={e => setTargets(p => ({ ...p, [config.kpi_item_id]: e.target.value }))}
-                    placeholder="0"
-                    style={{ maxWidth: 160 }}
-                  />
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, maxWidth: 200 }}>
+                    {config.kpi_item.unit === 'currency' && <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Rp</span>}
+                    <input
+                      className="input"
+                      type="text"
+                      inputMode="decimal"
+                      value={formatIdInput(targets[config.kpi_item_id] || '')}
+                      onChange={e => {
+                        const raw = e.target.value;
+                        if (raw !== '' && !/^[\d.,\s]*$/.test(raw)) return;
+                        const stored = raw.trim() === '' ? '' : String(parseNum(raw));
+                        setTargets(p => ({ ...p, [config.kpi_item_id]: stored }));
+                      }}
+                      placeholder="0"
+                      style={{ maxWidth: 170, fontVariantNumeric: 'tabular-nums' }}
+                    />
+                  </div>
                 </td>
                 <td style={{ color: 'var(--text-muted)', fontSize: 13 }}>
                   {prevTargets[config.kpi_item_id] ? formatNum(prevTargets[config.kpi_item_id], config.kpi_item.unit) : '—'}

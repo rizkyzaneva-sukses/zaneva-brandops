@@ -36,6 +36,7 @@ enum ReportStatus {
   draft
   submitted
   reviewed
+  needs_revision
 }
 
 enum ReportCategory {
@@ -106,6 +107,7 @@ model Brand {
   monthly_reports MonthlyReport[]
   kpi_configs   KpiBrandConfig[]
   kpi_targets   KpiWeeklyTarget[]
+  kpi_annual_targets KpiAnnualTarget[]
   kpi_snapshots KpiDailySnapshot[]
   standup_configs StandupConfig[]
 }
@@ -188,6 +190,7 @@ model WeeklyReport {
   status           ReportStatus  @default(draft)
   reviewed_by      String?
   reviewed_at      DateTime?
+  review_notes     String?       @db.Text
   created_at       DateTime      @default(now())
   updated_at       DateTime      @updatedAt
 
@@ -213,6 +216,7 @@ model MonthlyReport {
   status              ReportStatus @default(draft)
   reviewed_by         String?
   reviewed_at         DateTime?
+  review_notes        String?      @db.Text
   created_at          DateTime     @default(now())
   updated_at          DateTime     @updatedAt
 
@@ -240,6 +244,7 @@ model KpiItem {
 
   brand_configs KpiBrandConfig[]
   weekly_targets KpiWeeklyTarget[]
+  annual_targets KpiAnnualTarget[]
   daily_snapshots KpiDailySnapshot[]
 
   @@index([is_active])
@@ -280,6 +285,27 @@ model KpiWeeklyTarget {
 
   @@unique([brand_id, week_label, kpi_item_id])
   @@index([brand_id, week_start_date])
+}
+
+model KpiAnnualTarget {
+  id              String   @id @default(cuid())
+  brand_id        String
+  brand_name      String
+  kpi_item_id     String
+  kpi_name        String
+  year            Int
+  annual_target   Float    @default(0)
+  monthly_weights Json     @default("[]")
+  monthly_targets Json     @default("[]")
+  notes           String?  @db.Text
+  created_at      DateTime @default(now())
+  updated_at      DateTime @updatedAt
+
+  brand    Brand   @relation(fields: [brand_id], references: [id])
+  kpi_item KpiItem @relation(fields: [kpi_item_id], references: [id])
+
+  @@unique([brand_id, year, kpi_item_id])
+  @@index([brand_id, year])
 }
 
 model KpiDailySnapshot {
@@ -325,6 +351,8 @@ model TelegramConfig {
   is_active       Boolean  @default(true)
   daily_pic_dwi_chat_id   String?
   daily_pic_kania_chat_id String?
+  pic_recipients  Json     @default("[]")
+  active_days     String   @default("1,2,3,4,5,6")
   schedule_daily  String   @default("09:25")
   schedule_weekly String   @default("10:30")
   created_at      DateTime @default(now())

@@ -59,7 +59,11 @@ export default function PortfolioPage() {
           <h1 style={{ fontSize: 24, fontWeight: 700, marginBottom: 4 }}>Portfolio Brands</h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: 14 }}>Prioritas Owner · {weekLabel || 'Minggu berjalan'}</p>
         </div>
-        <Link href="/kpi-monitor" className="btn btn-secondary btn-sm">Monitor KPI →</Link>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <Link href="/annual-target" className="btn btn-secondary btn-sm">🏆 Target Tahunan</Link>
+          <Link href="/action-tracker" className="btn btn-secondary btn-sm">✅ Action Tracker</Link>
+          <Link href="/kpi-monitor" className="btn btn-secondary btn-sm">Monitor KPI →</Link>
+        </div>
       </div>
 
       {loading ? (
@@ -130,7 +134,7 @@ export default function PortfolioPage() {
                         {b.data_source === 'frozen_weekly' ? '🔒 Frozen' : '📡 Live'}
                       </td>
                       <td>
-                        <Link href={`/kpi-monitor`} style={{ fontSize: 12, color: 'var(--gold)' }}>Detail</Link>
+                        <Link href={`/kpi-monitor?brand_id=${b.brand_id}`} style={{ fontSize: 12, color: 'var(--gold)' }}>Detail →</Link>
                       </td>
                     </tr>
                   ))}

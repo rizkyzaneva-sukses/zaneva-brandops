@@ -52,6 +52,7 @@ interface WeeklyReport {
   action_items?: ActionItem[];
   submitted_by: string;
   reviewed_by?: string | null;
+  review_notes?: string | null;
 }
 interface Brand { id: string; name: string; }
 
@@ -71,6 +72,9 @@ export default function WeeklyReportPage() {
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [reviewModalReport, setReviewModalReport] = useState<WeeklyReport | null>(null);
+  const [reviewDecision, setReviewDecision] = useState<'reviewed' | 'needs_revision'>('reviewed');
+  const [reviewNotes, setReviewNotes] = useState('');
   const baseWeekOptions = getWeekOptions(6);
   const extraWeeks = reports
     .filter((r) => !baseWeekOptions.some((w) => w.week_label === r.week_label))
@@ -430,14 +434,22 @@ export default function WeeklyReportPage() {
     }
   }
 
-  async function handleReview(id: string, next: 'reviewed' | 'submitted') {
+  async function handleReview(id: string, next: 'reviewed' | 'submitted' | 'needs_revision', notes?: string) {
     const res = await fetch('/api/weekly-reports', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, status: next }),
+      body: JSON.stringify({ id, status: next, ...(notes !== undefined ? { review_notes: notes } : {}) }),
     });
     if (res.ok) {
-      showToast(next === 'reviewed' ? '✅ Ditandai reviewed' : '↩️ Status dikembalikan ke submitted');
+      showToast(
+        next === 'reviewed'
+          ? '✅ Ditandai reviewed'
+          : next === 'needs_revision'
+            ? '↩️ Dikembalikan untuk revisi BM'
+            : '↩️ Status dikembalikan ke submitted'
+      );
+      setReviewModalReport(null);
+      setReviewNotes('');
       refreshReports();
     } else {
       const d = await res.json().catch(() => ({}));
@@ -445,7 +457,18 @@ export default function WeeklyReportPage() {
     }
   }
 
-  const STATUS_CLASS: Record<string, string> = { draft: 'status-behind', submitted: 'status-on-track', reviewed: 'status-achieved' };
+  function openReviewModal(r: WeeklyReport) {
+    setReviewModalReport(r);
+    setReviewDecision('reviewed');
+    setReviewNotes(r.review_notes || '');
+  }
+
+  const STATUS_CLASS: Record<string, string> = {
+    draft: 'status-behind',
+    submitted: 'status-on-track',
+    reviewed: 'status-achieved',
+    needs_revision: 'status-at-risk',
+  };
 
   if (view === 'form') {
     const brandOptions = user && !['owner', 'admin'].includes(user.role) && user.brand_id
@@ -454,10 +477,31 @@ export default function WeeklyReportPage() {
 
     return (
       <div style={{ maxWidth: 900 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24 }}>
-          <button className="btn btn-ghost btn-sm" onClick={() => setView('list')}>← Kembali</button>
-          <h1 style={{ fontSize: 20, fontWeight: 700 }}>{editingReport ? 'Edit' : 'Buat'} Weekly Report</h1>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 24, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <button className="btn btn-ghost btn-sm no-print" onClick={() => setView('list')}>← Kembali</button>
+            <h1 style={{ fontSize: 20, fontWeight: 700 }}>{editingReport ? 'Edit' : 'Buat'} Weekly Report</h1>
+          </div>
+          <button type="button" className="btn btn-secondary btn-sm no-print" onClick={() => window.print()}>
+            🖨️ Cetak / Save PDF
+          </button>
         </div>
+
+        {editingReport?.review_notes && (
+          <div style={{
+            padding: '12px 16px',
+            marginBottom: 18,
+            borderRadius: 10,
+            background: editingReport.status === 'needs_revision' ? 'rgba(245,158,11,0.12)' : 'rgba(16,185,129,0.1)',
+            border: `1px solid ${editingReport.status === 'needs_revision' ? 'rgba(245,158,11,0.4)' : 'rgba(16,185,129,0.35)'}`,
+          }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: editingReport.status === 'needs_revision' ? '#FCD34D' : '#6EE7B7', marginBottom: 4 }}>
+              {editingReport.status === 'needs_revision' ? '↩️ Catatan Revisi dari Owner' : '💬 Catatan Review Owner'}
+              {editingReport.reviewed_by ? ` (${editingReport.reviewed_by})` : ''}
+            </div>
+            <div style={{ fontSize: 13, color: 'var(--text-primary)', whiteSpace: 'pre-wrap' }}>{editingReport.review_notes}</div>
+          </div>
+        )}
 
         {/* Step 1: Brand & Week */}
         <div className="card" style={{ marginBottom: 20 }}>
@@ -660,7 +704,7 @@ export default function WeeklyReportPage() {
         </div>
 
         {/* Actions */}
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 12 }}>
+        <div className="no-print" style={{ display: 'flex', justifyContent: 'flex-end', gap: 12 }}>
           <button
             className="btn btn-secondary"
             onClick={() => handleSave('draft')}
@@ -697,16 +741,23 @@ export default function WeeklyReportPage() {
               <tr key={r.id}>
                 <td style={{ fontWeight: 500 }}>{r.week_label}</td>
                 <td>{r.brand_name}</td>
-                <td><span className={`badge ${STATUS_CLASS[r.status]}`}>{r.status}</span></td>
+                <td>
+                  <span className={`badge ${STATUS_CLASS[r.status] || 'status-on-track'}`}>{r.status.replace('_', ' ')}</span>
+                  {r.review_notes && (
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4, maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.review_notes}>
+                      💬 {r.review_notes}
+                    </div>
+                  )}
+                </td>
                 <td style={{ color: 'var(--text-muted)', fontSize: 13 }}>{r.submitted_by || '—'}</td>
                 <td>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     <button className="btn btn-ghost btn-sm" onClick={() => openEdit(r)}>Edit</button>
-                    {user && ['owner', 'admin'].includes(user.role) && r.status === 'submitted' && (
-                      <button className="btn btn-ghost btn-sm" style={{ color: '#10B981' }} onClick={() => handleReview(r.id, 'reviewed')}>Review ✓</button>
+                    {user && ['owner', 'admin'].includes(user.role) && ['submitted', 'needs_revision'].includes(r.status) && (
+                      <button className="btn btn-ghost btn-sm" style={{ color: '#10B981' }} onClick={() => openReviewModal(r)}>Review ✓</button>
                     )}
                     {user && ['owner', 'admin'].includes(user.role) && r.status === 'reviewed' && (
-                      <button className="btn btn-ghost btn-sm" onClick={() => handleReview(r.id, 'submitted')}>Unreview</button>
+                      <button className="btn btn-ghost btn-sm" onClick={() => openReviewModal(r)}>Edit Review</button>
                     )}
                     {user && (['owner', 'admin'].includes(user.role) || r.status === 'draft') && (
                       <button
@@ -725,6 +776,63 @@ export default function WeeklyReportPage() {
           </tbody>
         </table>
       </div>
+      {reviewModalReport && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', zIndex: 500, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+          <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 16, width: '100%', maxWidth: 480 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px', borderBottom: '1px solid var(--border)' }}>
+              <h2 style={{ fontSize: 16, fontWeight: 600 }}>Review Weekly Report</h2>
+              <button onClick={() => setReviewModalReport(null)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: 18 }}>✕</button>
+            </div>
+            <div style={{ padding: 20, display: 'grid', gap: 14 }}>
+              <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+                <b>{reviewModalReport.brand_name}</b> · {reviewModalReport.week_label}
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Keputusan Review</label>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${reviewDecision === 'reviewed' ? 'btn-primary' : 'btn-secondary'}`}
+                    onClick={() => setReviewDecision('reviewed')}
+                    style={{ justifyContent: 'center' }}
+                  >
+                    ✅ Approved (Reviewed)
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${reviewDecision === 'needs_revision' ? 'btn-primary' : 'btn-secondary'}`}
+                    onClick={() => setReviewDecision('needs_revision')}
+                    style={{ justifyContent: 'center' }}
+                  >
+                    ↩️ Minta Revisi BM
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Catatan / Arahan Owner (opsional)</label>
+                <textarea
+                  className="input"
+                  rows={4}
+                  placeholder="Tulis feedback, keputusan budget, atau hal yang perlu direvisi BM..."
+                  value={reviewNotes}
+                  onChange={(e) => setReviewNotes(e.target.value)}
+                />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                {reviewModalReport.status === 'reviewed' && (
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleReview(reviewModalReport.id, 'submitted', reviewNotes)}>
+                    Unreview
+                  </button>
+                )}
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setReviewModalReport(null)}>Batal</button>
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => handleReview(reviewModalReport.id, reviewDecision, reviewNotes)}>
+                  Simpan Review
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
       {toast && <div className="toast toast-success">{toast}</div>}
     </div>
   );

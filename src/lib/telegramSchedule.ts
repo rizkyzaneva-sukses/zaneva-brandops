@@ -52,3 +52,24 @@ export function formatDailySchedule(value?: string | null) {
   const schedule = parseDailySchedule(value);
   return `Pagi ${schedule.pagi} dan Sore ${schedule.sore}`;
 }
+
+export const DEFAULT_ACTIVE_DAYS = [1, 2, 3, 4, 5, 6]; // Mon-Sat (0=Sun, 6=Sat)
+
+export function parseActiveDays(value?: string | null): number[] {
+  const raw = (value || '').trim();
+  if (!raw) return [...DEFAULT_ACTIVE_DAYS];
+  const parsed = raw
+    .split(',')
+    .map((v) => parseInt(v.trim(), 10))
+    .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6);
+  return parsed.length > 0 ? Array.from(new Set(parsed)).sort((a, b) => a - b) : [...DEFAULT_ACTIVE_DAYS];
+}
+
+export function serializeActiveDays(days: number[]): string {
+  const clean = Array.from(new Set(days.filter((n) => Number.isInteger(n) && n >= 0 && n <= 6))).sort((a, b) => a - b);
+  return clean.length > 0 ? clean.join(',') : DEFAULT_ACTIVE_DAYS.join(',');
+}
+
+export function isActiveWeekday(weekday: number, activeDaysStr?: string | null): boolean {
+  return parseActiveDays(activeDaysStr).includes(weekday);
+}

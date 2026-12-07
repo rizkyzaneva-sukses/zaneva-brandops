@@ -2,7 +2,8 @@
 
 import { useState, useEffect } from 'react';
 import { ROLE_LABELS, ROLE_CLASS } from '@/lib/utils';
-import { DEFAULT_DAILY_SCHEDULE, parseDailySchedule, serializeDailySchedule } from '@/lib/telegramSchedule';
+import { DEFAULT_ACTIVE_DAYS, DEFAULT_DAILY_SCHEDULE, parseActiveDays, parseDailySchedule, serializeActiveDays, serializeDailySchedule } from '@/lib/telegramSchedule';
+import StandupQuestionsEditor from '@/components/settings/StandupQuestionsEditor';
 
 interface Brand { id: string; name: string; description: string; status: string; }
 interface User { id: string; email: string; full_name: string; role: string; brand_id: string | null; brand_name: string | null; is_active: boolean; }
@@ -26,6 +27,18 @@ const ROLES = [
   { value: 'admin', label: 'Admin' },
 ];
 
+interface TelegramPic { name: string; chat_id: string; }
+
+const WEEKDAY_OPTIONS = [
+  { day: 1, label: 'Sen' },
+  { day: 2, label: 'Sel' },
+  { day: 3, label: 'Rab' },
+  { day: 4, label: 'Kam' },
+  { day: 5, label: 'Jum' },
+  { day: 6, label: 'Sab' },
+  { day: 0, label: 'Min' },
+];
+
 const DEFAULT_TELEGRAM_FORM = {
   id: '',
   name: '',
@@ -35,6 +48,8 @@ const DEFAULT_TELEGRAM_FORM = {
   topic_weekly: '',
   daily_pic_dwi_chat_id: '',
   daily_pic_kania_chat_id: '',
+  pic_recipients: [] as TelegramPic[],
+  active_days: serializeActiveDays(DEFAULT_ACTIVE_DAYS),
   is_active: true,
   schedule_daily: serializeDailySchedule(DEFAULT_DAILY_SCHEDULE),
   schedule_weekly: '10:30',
@@ -76,7 +91,7 @@ export default function PengaturanPage() {
   const [togglingUserId, setTogglingUserId] = useState<string | null>(null);
 
   // Telegram state
-  const [telegramConfigs, setTelegramConfigs] = useState<{ id: string; name: string; bot_token: string; chat_id: string; topic_daily: string; topic_weekly: string; daily_pic_dwi_chat_id: string | null; daily_pic_kania_chat_id: string | null; is_active: boolean; schedule_daily: string; schedule_weekly: string }[]>([]);
+  const [telegramConfigs, setTelegramConfigs] = useState<{ id: string; name: string; bot_token: string; chat_id: string; topic_daily: string; topic_weekly: string; daily_pic_dwi_chat_id: string | null; daily_pic_kania_chat_id: string | null; pic_recipients?: TelegramPic[]; active_days?: string; is_active: boolean; schedule_daily: string; schedule_weekly: string }[]>([]);
   const [showTelegramModal, setShowTelegramModal] = useState(false);
   const [telegramForm, setTelegramForm] = useState(DEFAULT_TELEGRAM_FORM);
   const [telegramSending, setTelegramSending] = useState<string | null>(null);
@@ -473,7 +488,11 @@ export default function PengaturanPage() {
     showToast(data.ok ? `✅ Weekly report terkirim (${data.sent} destinasi)` : `❌ ${data.error || 'Gagal mengirim'}`);
   }
 
-  const tabs = currentUser?.role === 'owner' ? ['Brand', 'Tim', 'KPI Config', 'Telegram', 'Sistem (Owner)'] : ['Brand', 'Tim', 'KPI Config'];
+  const tabs = currentUser?.role === 'owner'
+    ? ['Brand', 'Tim', 'KPI Config', 'Pertanyaan Sprint', 'Telegram', 'Sistem (Owner)']
+    : currentUser?.role === 'admin'
+      ? ['Brand', 'Tim', 'KPI Config', 'Pertanyaan Sprint', 'Telegram']
+      : ['Brand', 'Tim', 'KPI Config'];
 
   return (
     <div>
@@ -918,6 +937,11 @@ export default function PengaturanPage() {
         </div>
       )}
 
+      {/* PERTANYAAN SPRINT TAB */}
+      {activeTab === 'Pertanyaan Sprint' && (
+        <StandupQuestionsEditor onToast={showToast} />
+      )}
+
       {/* TELEGRAM TAB */}
       {activeTab === 'Telegram' && (
         <div>
@@ -945,24 +969,34 @@ export default function PengaturanPage() {
               <p style={{ color: 'var(--text-muted)', textAlign: 'center', padding: 32 }}>Belum ada konfigurasi Telegram. Klik &quot;+ Tambah Destinasi&quot; untuk mulai.</p>
             ) : (
               <table className="table">
-                <thead><tr><th>Nama</th><th>Chat ID</th><th>PIC Daily</th><th>Sprint Pagi</th><th>Sprint Sore</th><th>Jadwal Weekly</th><th>Status</th><th>Aksi</th></tr></thead>
+                <thead><tr><th>Nama</th><th>Chat ID</th><th>PIC Daily</th><th>Hari Aktif</th><th>Sprint Pagi</th><th>Sprint Sore</th><th>Jadwal Weekly</th><th>Status</th><th>Aksi</th></tr></thead>
                 <tbody>
-                  {telegramConfigs.map(cfg => (
+                  {telegramConfigs.map(cfg => {
+                    const pics = Array.isArray(cfg.pic_recipients) && cfg.pic_recipients.length > 0
+                      ? cfg.pic_recipients
+                      : [
+                          ...(cfg.daily_pic_dwi_chat_id ? [{ name: 'Kak Dwi', chat_id: cfg.daily_pic_dwi_chat_id }] : []),
+                          ...(cfg.daily_pic_kania_chat_id ? [{ name: 'Kak Kania', chat_id: cfg.daily_pic_kania_chat_id }] : []),
+                        ];
+                    const activeDayLabels = parseActiveDays(cfg.active_days).map(d => WEEKDAY_OPTIONS.find(w => w.day === d)?.label).filter(Boolean).join(', ');
+                    return (
                     <tr key={cfg.id}>
                       <td style={{ fontWeight: 600 }}>{cfg.name}</td>
                       <td style={{ fontSize: 12, color: 'var(--text-muted)' }}>{cfg.chat_id}</td>
-                      <td>{[cfg.daily_pic_dwi_chat_id, cfg.daily_pic_kania_chat_id].filter(Boolean).length}/2</td>
+                      <td style={{ fontSize: 12 }}>{pics.length > 0 ? pics.map(p => p.name).join(', ') : '—'}</td>
+                      <td style={{ fontSize: 11, color: 'var(--text-muted)' }}>{activeDayLabels}</td>
                       <td>{parseDailySchedule(cfg.schedule_daily).pagi} WIB</td>
                       <td>{parseDailySchedule(cfg.schedule_daily).sore} WIB</td>
                       <td>{cfg.schedule_weekly} WIB</td>
                       <td><span className={`badge ${cfg.is_active ? 'status-on-track' : 'status-behind'}`}>{cfg.is_active ? 'Aktif' : 'Nonaktif'}</span></td>
                       <td style={{ display: 'flex', gap: 6 }}>
                         <button className="btn btn-ghost btn-sm" onClick={() => handleTestTelegram(cfg.id)} disabled={telegramSending === cfg.id}>{telegramSending === cfg.id ? '...' : '🧪 Test'}</button>
-                        <button className="btn btn-ghost btn-sm" onClick={() => { setTelegramForm({ id: cfg.id, name: cfg.name, bot_token: cfg.bot_token, chat_id: cfg.chat_id, topic_daily: cfg.topic_daily || '', topic_weekly: cfg.topic_weekly || '', daily_pic_dwi_chat_id: cfg.daily_pic_dwi_chat_id || '', daily_pic_kania_chat_id: cfg.daily_pic_kania_chat_id || '', is_active: cfg.is_active, schedule_daily: serializeDailySchedule(parseDailySchedule(cfg.schedule_daily)), schedule_weekly: cfg.schedule_weekly }); setShowTelegramModal(true); }}>✏️</button>
+                        <button className="btn btn-ghost btn-sm" onClick={() => { setTelegramForm({ id: cfg.id, name: cfg.name, bot_token: cfg.bot_token, chat_id: cfg.chat_id, topic_daily: cfg.topic_daily || '', topic_weekly: cfg.topic_weekly || '', daily_pic_dwi_chat_id: cfg.daily_pic_dwi_chat_id || '', daily_pic_kania_chat_id: cfg.daily_pic_kania_chat_id || '', pic_recipients: pics, active_days: cfg.active_days || serializeActiveDays(DEFAULT_ACTIVE_DAYS), is_active: cfg.is_active, schedule_daily: serializeDailySchedule(parseDailySchedule(cfg.schedule_daily)), schedule_weekly: cfg.schedule_weekly }); setShowTelegramModal(true); }}>✏️</button>
                         <button className="btn btn-ghost btn-sm" onClick={() => handleDeleteTelegram(cfg.id)}>🗑️</button>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             )}
@@ -994,14 +1028,85 @@ export default function PengaturanPage() {
                     <input className="input" placeholder="Thread ID untuk weekly" value={telegramForm.topic_weekly} onChange={e => setTelegramForm({ ...telegramForm, topic_weekly: e.target.value })} />
                   </div>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                  <div>
-                    <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 4, fontWeight: 600 }}>Telegram ID Dwi Bintang Zaneva</label>
-                    <input className="input" placeholder="Chat ID personal Dwi" value={telegramForm.daily_pic_dwi_chat_id} onChange={e => setTelegramForm({ ...telegramForm, daily_pic_dwi_chat_id: e.target.value })} />
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                    <label style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>Daftar PIC Pengingat Daily (DM personal)</label>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setTelegramForm((p) => ({ ...p, pic_recipients: [...p.pic_recipients, { name: '', chat_id: '' }] }))}
+                    >
+                      + Tambah PIC
+                    </button>
                   </div>
-                  <div>
-                    <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 4, fontWeight: 600 }}>Telegram ID Kania Zaneva</label>
-                    <input className="input" placeholder="Chat ID personal Kania" value={telegramForm.daily_pic_kania_chat_id} onChange={e => setTelegramForm({ ...telegramForm, daily_pic_kania_chat_id: e.target.value })} />
+                  {telegramForm.pic_recipients.length === 0 ? (
+                    <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>Belum ada PIC personal. Klik &quot;+ Tambah PIC&quot; untuk menambahkan nama &amp; Chat ID.</p>
+                  ) : (
+                    <div style={{ display: 'grid', gap: 8 }}>
+                      {telegramForm.pic_recipients.map((pic, idx) => (
+                        <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 8 }}>
+                          <input
+                            className="input"
+                            placeholder="Nama PIC (mis. Kak Dwi)"
+                            value={pic.name}
+                            onChange={(e) => {
+                              const next = [...telegramForm.pic_recipients];
+                              next[idx] = { ...pic, name: e.target.value };
+                              setTelegramForm({ ...telegramForm, pic_recipients: next });
+                            }}
+                          />
+                          <input
+                            className="input"
+                            placeholder="Chat ID Telegram"
+                            value={pic.chat_id}
+                            onChange={(e) => {
+                              const next = [...telegramForm.pic_recipients];
+                              next[idx] = { ...pic, chat_id: e.target.value };
+                              setTelegramForm({ ...telegramForm, pic_recipients: next });
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            style={{ color: '#EF4444' }}
+                            onClick={() => setTelegramForm((p) => ({ ...p, pic_recipients: p.pic_recipients.filter((_, j) => j !== idx) }))}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Hari Aktif Reminder Daily (skip hari libur)</label>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {WEEKDAY_OPTIONS.map((w) => {
+                      const activeList = parseActiveDays(telegramForm.active_days);
+                      const checked = activeList.includes(w.day);
+                      return (
+                        <button
+                          key={w.day}
+                          type="button"
+                          onClick={() => {
+                            const next = checked ? activeList.filter((d) => d !== w.day) : [...activeList, w.day];
+                            setTelegramForm({ ...telegramForm, active_days: serializeActiveDays(next) });
+                          }}
+                          style={{
+                            padding: '5px 12px',
+                            borderRadius: 6,
+                            fontSize: 12,
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            border: '1px solid var(--border)',
+                            background: checked ? 'var(--gold)' : 'var(--bg-surface)',
+                            color: checked ? '#0A0E1A' : 'var(--text-secondary)',
+                          }}
+                        >
+                          {w.label}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>

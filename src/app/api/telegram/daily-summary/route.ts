@@ -27,7 +27,8 @@ export async function POST(req: NextRequest) {
     const cronSecret = searchParams.get('secret');
 
     // Auth: cron secret OR session
-    if (cronSecret !== process.env.CRON_SECRET) {
+    const validCron = Boolean(process.env.CRON_SECRET && cronSecret && cronSecret === process.env.CRON_SECRET);
+    if (!validCron) {
         const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
         if (!session.user || !['owner', 'admin'].includes(session.user.role)) {
             return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -65,8 +66,11 @@ export async function POST(req: NextRequest) {
     }).filter(b => b.users.length > 0);
 
     const message = formatDailySummary({ date: dateLabel, session, brands: brandData });
-    const picMessage = formatDailyPicReminder({ date: dateLabel, session, brands: brandData });
-    const result = await sendDailySummary(message, picMessage, configIds);
+    const result = await sendDailySummary(
+        message,
+        (picNames) => formatDailyPicReminder({ date: dateLabel, session, picNames, brands: brandData }),
+        configIds
+    );
 
     const ok = result.group_sent > 0 || (result.group_sent === 0 && result.group_failed === 0);
     return NextResponse.json({ ok, session, message_preview: message.substring(0, 200), ...result });

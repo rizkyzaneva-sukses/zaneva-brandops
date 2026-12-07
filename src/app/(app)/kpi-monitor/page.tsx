@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, Suspense } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { getCurrentWeek, getWeekOptions, formatNum, getKpiStatusClass, getBusinessDateISO, getProgressColor } from '@/lib/utils';
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend, CartesianGrid } from 'recharts';
 
@@ -28,9 +29,19 @@ interface Brand { id: string; name: string; }
 interface TrendPoint { week_label: string;[kpiName: string]: string | number; }
 
 export default function KpiMonitorPage() {
+  return (
+    <Suspense fallback={<div style={{ padding: 40, color: 'var(--text-muted)' }}>Memuat Monitor KPI...</div>}>
+      <KpiMonitorContent />
+    </Suspense>
+  );
+}
+
+function KpiMonitorContent() {
+  const searchParams = useSearchParams();
+  const urlBrandId = searchParams.get('brand_id') || '';
   const [user, setUser] = useState<{ role: string; brand_id: string | null; brand_name: string | null } | null>(null);
   const [brands, setBrands] = useState<Brand[]>([]);
-  const [selectedBrand, setSelectedBrand] = useState<string>('');
+  const [selectedBrand, setSelectedBrand] = useState<string>(urlBrandId);
   const [view, setView] = useState<'today' | 'week'>('week');
   const [pageTab, setPageTab] = useState<'monitor' | 'trend'>('monitor');
   const [kpis, setKpis] = useState<KpiData[]>([]);
@@ -48,10 +59,23 @@ export default function KpiMonitorPage() {
   useEffect(() => {
     fetch('/api/auth/me').then(r => r.json()).then(d => {
       setUser(d.user);
-      if (d.user?.brand_id) setSelectedBrand(d.user.brand_id);
+      if (d.user?.role === 'brand_manager' && d.user?.brand_id) {
+        setSelectedBrand(d.user.brand_id);
+      } else if (urlBrandId) {
+        setSelectedBrand(urlBrandId);
+      } else if (d.user?.brand_id) {
+        setSelectedBrand(d.user.brand_id);
+      }
     });
-    fetch('/api/brands?status=active').then(r => r.json()).then(setBrands);
-  }, []);
+    fetch('/api/brands?status=active').then(r => r.json()).then((list: Brand[]) => {
+      if (Array.isArray(list)) {
+        setBrands(list);
+        if (!urlBrandId) {
+          setSelectedBrand((prev) => prev || list[0]?.id || '');
+        }
+      }
+    });
+  }, [urlBrandId]);
 
   useEffect(() => {
     if (!selectedBrand) return;
