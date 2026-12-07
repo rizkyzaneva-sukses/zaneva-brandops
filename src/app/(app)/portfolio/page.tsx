@@ -69,7 +69,7 @@ export default function PortfolioPage() {
       {loading ? (
         <div style={{ textAlign: 'center', padding: 60, color: 'var(--text-muted)' }}>Memuat portfolio...</div>
       ) : error ? (
-        <div className="card" style={{ padding: 24, color: '#FCA5A5' }}>{error}</div>
+        <div className="card" style={{ padding: 24, color: 'var(--red)' }}>{error}</div>
       ) : (
         <>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 12, marginBottom: 24 }}>
@@ -130,7 +130,7 @@ export default function PortfolioPage() {
                           <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>belum</span>
                         )}
                       </td>
-                      <td style={{ fontSize: 11, color: b.data_source === 'frozen_weekly' ? '#93C5FD' : '#6EE7B7' }}>
+                      <td style={{ fontSize: 11, fontWeight: 600, color: b.data_source === 'frozen_weekly' ? 'var(--blue)' : 'var(--green)' }}>
                         {b.data_source === 'frozen_weekly' ? '🔒 Frozen' : '📡 Live'}
                       </td>
                       <td>

@@ -3,29 +3,85 @@
 import { useState, FormEvent } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
+import {
+  BarChart3,
+  BookOpen,
+  Building2,
+  CalendarRange,
+  CheckSquare,
+  FileText,
+  History,
+  KeyRound,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Monitor,
+  Moon,
+  Settings,
+  Sun,
+  Target,
+  TrendingUp,
+  Trophy,
+  Users,
+  X,
+  Zap,
+} from 'lucide-react';
 import { SessionUser } from '@/lib/session';
-import { ROLE_LABELS, ROLE_CLASS, canAccess } from '@/lib/utils';
+import { ROLE_LABELS, canAccess } from '@/lib/utils';
+import { useTheme } from './ThemeProvider';
 
-const NAV_ITEMS = [
-  { path: '/dashboard', label: 'Dashboard', icon: '⬛', roles: ['all'] },
-  { path: '/standup', label: 'Daily Sprint', icon: '⚡', roles: ['all'] },
-  { path: '/reports', label: 'Laporan Harian', icon: '📄', roles: ['all'] },
-  { path: '/weekly-report', label: 'Weekly Report', icon: '📅', roles: ['owner', 'admin', 'brand_manager'] },
-  { path: '/monthly-report', label: 'Monthly Report', icon: '📊', roles: ['owner', 'admin', 'brand_manager'] },
-  { path: '/annual-target', label: 'Target Tahunan', icon: '🏆', roles: ['owner', 'admin', 'brand_manager'] },
-  { path: '/kpi-target', label: 'Target KPI', icon: '🎯', roles: ['owner', 'admin'] },
-  { path: '/kpi-monitor', label: 'Monitor KPI', icon: '📈', roles: ['owner', 'admin', 'brand_manager'] },
-  { path: '/action-tracker', label: 'Action Tracker', icon: '✅', roles: ['owner', 'admin', 'brand_manager'] },
-  { path: '/portfolio', label: 'Portfolio', icon: '🏢', roles: ['owner', 'admin'] },
-  { path: '/standup-history', label: 'History Sprint', icon: '🕐', roles: ['all'] },
-  { path: '/individual-report', label: 'Laporan Kinerja', icon: '👥', roles: ['owner', 'admin', 'brand_manager'] },
-  { path: '/guide', label: 'Panduan', icon: '📖', roles: ['all'] },
-  { path: '/pengaturan', label: 'Pengaturan', icon: '⚙️', roles: ['owner', 'admin', 'brand_manager'] },
+type NavSection = 'UTAMA' | 'HARIAN' | 'KPI_TARGET' | 'LAPORAN' | 'SISTEM';
+
+interface NavItem {
+  path: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  roles: string[];
+  section: NavSection;
+}
+
+const SECTION_LABELS: Record<NavSection, string> = {
+  UTAMA: '',
+  HARIAN: 'Operasional Harian',
+  KPI_TARGET: 'Target & KPI',
+  LAPORAN: 'Laporan & Evaluasi',
+  SISTEM: 'Sistem',
+};
+
+const SECTIONS: readonly NavSection[] = ['UTAMA', 'HARIAN', 'KPI_TARGET', 'LAPORAN', 'SISTEM'];
+
+const NAV_ITEMS: NavItem[] = [
+  { path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, roles: ['all'], section: 'UTAMA' },
+  { path: '/standup', label: 'Daily Sprint', icon: Zap, roles: ['all'], section: 'HARIAN' },
+  { path: '/reports', label: 'Laporan Harian', icon: FileText, roles: ['all'], section: 'HARIAN' },
+  { path: '/standup-history', label: 'History Sprint', icon: History, roles: ['all'], section: 'HARIAN' },
+  { path: '/annual-target', label: 'Target Tahunan', icon: Trophy, roles: ['owner', 'admin', 'brand_manager'], section: 'KPI_TARGET' },
+  { path: '/kpi-target', label: 'Target KPI', icon: Target, roles: ['owner', 'admin'], section: 'KPI_TARGET' },
+  { path: '/kpi-monitor', label: 'Monitor KPI', icon: TrendingUp, roles: ['owner', 'admin', 'brand_manager'], section: 'KPI_TARGET' },
+  { path: '/action-tracker', label: 'Action Tracker', icon: CheckSquare, roles: ['owner', 'admin', 'brand_manager'], section: 'KPI_TARGET' },
+  { path: '/weekly-report', label: 'Weekly Report', icon: CalendarRange, roles: ['owner', 'admin', 'brand_manager'], section: 'LAPORAN' },
+  { path: '/monthly-report', label: 'Monthly Report', icon: BarChart3, roles: ['owner', 'admin', 'brand_manager'], section: 'LAPORAN' },
+  { path: '/portfolio', label: 'Portfolio', icon: Building2, roles: ['owner', 'admin'], section: 'LAPORAN' },
+  { path: '/individual-report', label: 'Laporan Kinerja', icon: Users, roles: ['owner', 'admin', 'brand_manager'], section: 'LAPORAN' },
+  { path: '/guide', label: 'Panduan', icon: BookOpen, roles: ['all'], section: 'SISTEM' },
+  { path: '/pengaturan', label: 'Pengaturan', icon: Settings, roles: ['owner', 'admin', 'brand_manager'], section: 'SISTEM' },
 ];
+
+const SIDEBAR_ROLE_BADGE: Record<string, string> = {
+  owner: 'bg-[#d7af7c]/20 text-[#e6c495] border-[#d7af7c]/50',
+  admin: 'bg-[#d7af7c]/20 text-[#e6c495] border-[#d7af7c]/50',
+  brand_manager: 'bg-amber-500/20 text-amber-200 border-amber-400/40',
+  admin_marketplace: 'bg-sky-500/20 text-sky-200 border-sky-400/40',
+  creative: 'bg-purple-500/20 text-purple-200 border-purple-400/40',
+  public_relation: 'bg-pink-500/20 text-pink-200 border-pink-400/40',
+  rnd: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40',
+};
 
 export default function AppShell({ user, children }: { user: SessionUser; children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
+  const { theme, cycleTheme } = useTheme();
+
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [pwForm, setPwForm] = useState({ current_password: '', new_password: '', confirm_password: '' });
@@ -33,11 +89,14 @@ export default function AppShell({ user, children }: { user: SessionUser; childr
   const [pwSuccess, setPwSuccess] = useState('');
   const [pwLoading, setPwLoading] = useState(false);
 
-  const visibleNav = NAV_ITEMS.filter(item => canAccess(user.role, item.roles));
+  const visibleNav = NAV_ITEMS.filter((item) => canAccess(user.role, item.roles));
+  const ThemeIcon = theme === 'dark' ? Moon : theme === 'system' ? Monitor : Sun;
+  const themeLabel = theme === 'dark' ? 'Gelap' : theme === 'system' ? 'Sistem' : 'Terang';
 
   async function handleLogout() {
     await fetch('/api/auth/logout', { method: 'POST' });
     router.push('/login');
+    router.refresh();
   }
 
   async function handleChangePassword(e: FormEvent) {
@@ -68,157 +127,288 @@ export default function AppShell({ user, children }: { user: SessionUser; childr
     if (!res.ok) {
       setPwError(data.error || 'Gagal mengubah password');
     } else {
-      setPwSuccess('Password berhasil diubah!');
+      setPwSuccess('Password berhasil diubah.');
       setPwForm({ current_password: '', new_password: '', confirm_password: '' });
-      setTimeout(() => { setShowPasswordModal(false); setPwSuccess(''); }, 2000);
+      setTimeout(() => {
+        setShowPasswordModal(false);
+        setPwSuccess('');
+      }, 1800);
     }
   }
 
-  const SidebarContent = () => (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      {/* Logo */}
-      <div style={{ padding: '20px 16px 16px', borderBottom: '1px solid var(--border)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <div style={{ width: 36, height: 36, background: 'linear-gradient(135deg, var(--gold), var(--gold-light))', borderRadius: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, fontWeight: 700, color: '#0A0E1A', flexShrink: 0 }}>Z</div>
-          <div>
-            <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.2px' }}>ZANEVA</div>
-            <div style={{ fontSize: 9, color: 'var(--gold)', letterSpacing: '2px', textTransform: 'uppercase', fontWeight: 600 }}>BrandOps</div>
+  const renderSidebarContent = (isMobile = false) => (
+    <div className="flex flex-col h-full bg-[#0A0A0A] text-white border-r border-white/10">
+      {/* Brand Header (JYF Architectural Panel) */}
+      <div className="px-4 py-4 border-b border-white/10 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 rounded-lg bg-gradient-to-b from-[#d7af7c] to-[#bd9159] flex items-center justify-center font-display font-extrabold text-[#0b0b0b] text-sm shrink-0 shadow-sm">
+            Z
+          </div>
+          <div className="min-w-0">
+            <div className="font-display font-bold text-sm leading-tight truncate text-white tracking-tight">
+              ZANEVA
+            </div>
+            <div className="text-[11px] text-[#d7af7c] font-mono tracking-wider uppercase">
+              BrandOps
+            </div>
           </div>
         </div>
+
+        {isMobile ? (
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(false)}
+            aria-label="Tutup menu"
+            className="w-10 h-10 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-neutral-200 transition-colors shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={cycleTheme}
+            title={`Tema: ${themeLabel} (klik untuk ganti)`}
+            aria-label={`Ganti tema (${themeLabel})`}
+            className="w-10 h-10 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-neutral-200 transition-colors shrink-0"
+          >
+            <ThemeIcon className="w-4 h-4" />
+          </button>
+        )}
       </div>
 
-      {/* Brand pill */}
+      {/* Brand Context Pill */}
       {user.brand_name && (
-        <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)' }}>
-          <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Brand: </span>
-          <span style={{ fontSize: 12, color: 'var(--gold)', fontWeight: 600 }}>{user.brand_name}</span>
+        <div className="px-4 py-2.5 border-b border-white/10 flex items-center justify-between">
+          <span className="text-[11px] text-neutral-400 uppercase tracking-wider font-medium">Brand Aktif</span>
+          <span className="text-xs font-mono font-semibold text-[#d7af7c] truncate max-w-[140px]">
+            {user.brand_name}
+          </span>
         </div>
       )}
 
-      {/* Navigation */}
-      <nav style={{ flex: 1, padding: '12px 10px', overflowY: 'auto' }}>
-        {visibleNav.map(item => {
-          const isActive =
-            item.path === '/dashboard'
-              ? pathname === '/' || pathname === '/dashboard'
-              : pathname.startsWith(item.path);
+      {/* Navigation Sections */}
+      <nav aria-label="Menu Utama" className="flex-1 overflow-y-auto px-3 py-3 space-y-4">
+        {SECTIONS.map((sec) => {
+          const items = visibleNav.filter((i) => i.section === sec);
+          if (items.length === 0) return null;
           return (
-            <Link
-              key={item.path}
-              href={item.path}
-              className={`sidebar-link ${isActive ? 'active' : ''}`}
-              style={{ marginBottom: 2, display: 'flex' }}
-              onClick={() => setSidebarOpen(false)}
-            >
-              <span style={{ fontSize: 14 }}>{item.icon}</span>
-              <span style={{ fontSize: 13 }}>{item.label}</span>
-            </Link>
+            <div key={sec}>
+              {SECTION_LABELS[sec] && (
+                <div className="px-3 mb-1.5 text-[10px] font-bold tracking-widest text-neutral-400 uppercase">
+                  {SECTION_LABELS[sec]}
+                </div>
+              )}
+              <div className="space-y-0.5">
+                {items.map((item) => {
+                  const active =
+                    item.path === '/dashboard'
+                      ? pathname === '/' || pathname === '/dashboard'
+                      : pathname.startsWith(item.path);
+                  const Icon = item.icon;
+                  return (
+                    <Link
+                      key={item.path}
+                      href={item.path}
+                      onClick={() => setSidebarOpen(false)}
+                      className={`min-h-[40px] flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors ${
+                        active
+                          ? 'bg-white/15 text-white border-l-2 border-[#d7af7c] pl-2.5 font-semibold'
+                          : 'text-neutral-300 hover:bg-white/10 hover:text-white'
+                      }`}
+                    >
+                      <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#d7af7c]' : 'text-neutral-400'}`} />
+                      <span className="truncate">{item.label}</span>
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
           );
         })}
       </nav>
 
-      {/* User section */}
-      <div style={{ padding: '12px 16px', borderTop: '1px solid var(--border)' }}>
-        <div style={{ marginBottom: 10 }}>
-          <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', marginBottom: 2 }}>{user.full_name}</div>
-          <span className={`badge ${ROLE_CLASS[user.role] || 'role-owner'}`} style={{ fontSize: 10 }}>
-            {ROLE_LABELS[user.role] || user.role}
-          </span>
-        </div>
-        <div style={{ display: 'flex', gap: 6 }}>
-          <button className="btn btn-ghost btn-sm" onClick={() => { setShowPasswordModal(true); setPwError(''); setPwSuccess(''); setPwForm({ current_password: '', new_password: '', confirm_password: '' }); }} style={{ flex: 1, justifyContent: 'center', fontSize: 11 }}>
-            🔑 Ganti Password
-          </button>
-          <button className="btn btn-ghost btn-sm" onClick={handleLogout} style={{ flex: 1, justifyContent: 'center', fontSize: 11 }}>
-            🚪 Keluar
-          </button>
+      {/* User Footer */}
+      <div className="p-3 border-t border-white/10">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-white truncate">{user.full_name}</div>
+            <span
+              className={`inline-block mt-1 px-2 py-0.5 text-[10px] font-mono font-semibold rounded border uppercase ${
+                SIDEBAR_ROLE_BADGE[user.role] || SIDEBAR_ROLE_BADGE.owner
+              }`}
+            >
+              {ROLE_LABELS[user.role] || user.role}
+            </span>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setSidebarOpen(false);
+                setShowPasswordModal(true);
+                setPwError('');
+                setPwSuccess('');
+                setPwForm({ current_password: '', new_password: '', confirm_password: '' });
+              }}
+              title="Ganti password"
+              aria-label="Ganti password"
+              className="w-10 h-10 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-neutral-200 transition-colors"
+            >
+              <KeyRound className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              title="Keluar"
+              aria-label="Keluar"
+              className="w-10 h-10 rounded-lg bg-white/10 hover:bg-red-500/40 flex items-center justify-center text-neutral-200 transition-colors"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </div>
     </div>
   );
 
   return (
-    <div style={{ display: 'flex', minHeight: '100vh', background: 'var(--bg-base)' }}>
+    <div className="min-h-dvh flex flex-col lg:flex-row bg-canvas text-ink">
       {/* Desktop Sidebar */}
-      <aside style={{ width: 220, flexShrink: 0, background: 'var(--bg-surface)', borderRight: '1px solid var(--border)', position: 'fixed', top: 0, left: 0, bottom: 0, zIndex: 100, display: 'none' }} className="sidebar-desktop no-print">
-        <SidebarContent />
+      <aside className="hidden lg:block w-64 shrink-0 sticky top-0 h-dvh no-print">
+        {renderSidebarContent(false)}
       </aside>
 
-      {/* Mobile Overlay */}
+      {/* Mobile Top Bar */}
+      <header className="lg:hidden sticky top-0 z-30 bg-[#0A0A0A] text-white px-3 py-2 flex items-center justify-between border-b border-white/10 shadow-sm no-print">
+        <button
+          type="button"
+          onClick={() => setSidebarOpen(true)}
+          className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg bg-white/10 active:bg-white/20 transition-colors"
+          aria-label="Buka menu"
+        >
+          <Menu className="w-5 h-5" />
+        </button>
+
+        <div className="flex items-center gap-2 min-w-0 px-2 flex-1">
+          <div className="w-7 h-7 rounded-md bg-gradient-to-b from-[#d7af7c] to-[#bd9159] flex items-center justify-center font-display font-extrabold text-[#0b0b0b] text-xs shrink-0">
+            Z
+          </div>
+          <span className="font-display font-bold text-sm truncate text-white">ZANEVA BrandOps</span>
+        </div>
+
+        <button
+          type="button"
+          onClick={cycleTheme}
+          aria-label={`Tema: ${themeLabel}`}
+          title={`Tema: ${themeLabel}`}
+          className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg bg-white/10 active:bg-white/20 transition-colors"
+        >
+          <ThemeIcon className="w-4 h-4" />
+        </button>
+      </header>
+
+      {/* Mobile Drawer */}
       {sidebarOpen && (
-        <div className="no-print" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 200 }} onClick={() => setSidebarOpen(false)} />
+        <div
+          className="lg:hidden fixed inset-0 z-40 bg-black/70 backdrop-blur-[1px] no-print"
+          onClick={() => setSidebarOpen(false)}
+        />
       )}
-
-      {/* Mobile Sidebar */}
-      <aside className="no-print" style={{ position: 'fixed', top: 0, left: sidebarOpen ? 0 : -260, bottom: 0, width: 240, background: 'var(--bg-surface)', borderRight: '1px solid var(--border)', zIndex: 300, transition: 'left 0.3s ease' }}>
-        <SidebarContent />
+      <aside
+        className={`lg:hidden fixed top-0 left-0 bottom-0 z-50 w-72 max-w-[85vw] transition-transform duration-200 no-print ${
+          sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        {renderSidebarContent(true)}
       </aside>
 
-      {/* Main */}
-      <main style={{ flex: 1, minHeight: '100vh', overflowX: 'hidden' }} className="main-content">
-        {/* Mobile header */}
-        <header style={{ position: 'sticky', top: 0, zIndex: 50, background: 'var(--bg-surface)', borderBottom: '1px solid var(--border)', padding: '0 16px', height: 52, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }} className="mobile-header no-print">
-          <button onClick={() => setSidebarOpen(true)} style={{ background: 'none', border: 'none', color: 'var(--text-primary)', cursor: 'pointer', fontSize: 20, padding: '4px 8px' }}>☰</button>
-          <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--gold)' }}>ZANEVA BrandOps</span>
-          <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{user.full_name.split(' ')[0]}</div>
-        </header>
-
-        <div style={{ padding: '24px 20px', maxWidth: 1280, margin: '0 auto' }}>
+      {/* Main Content */}
+      <main className="flex-1 min-w-0 min-h-dvh main-content">
+        <div className="px-4 py-6 sm:px-6 lg:px-8 max-w-[1320px] mx-auto safe-bottom">
           {children}
         </div>
       </main>
 
       {/* Change Password Modal */}
       {showPasswordModal && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', zIndex: 500, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-          <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 16, width: '100%', maxWidth: 420 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '18px 24px', borderBottom: '1px solid var(--border)' }}>
-              <h2 style={{ fontSize: 16, fontWeight: 600, color: 'var(--text-primary)' }}>🔑 Ganti Password</h2>
-              <button onClick={() => setShowPasswordModal(false)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: 20 }}>✕</button>
+        <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4 no-print">
+          <div className="card w-full max-w-[420px] !p-0 overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-line">
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-amberOps" />
+                <h2 className="text-base font-display font-bold">Ganti Password</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPasswordModal(false)}
+                className="btn btn-ghost btn-sm !p-1.5"
+                aria-label="Tutup"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
-            <form onSubmit={handleChangePassword} style={{ padding: 24 }}>
+            <form onSubmit={handleChangePassword} className="p-5 space-y-4">
               {pwError && (
-                <div style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 8, padding: '10px 14px', marginBottom: 16, color: '#FCA5A5', fontSize: 13 }}>
+                <div className="rounded-lg px-3.5 py-2.5 text-sm bg-scanBlock-bg text-scanBlock border border-scanBlock/30">
                   {pwError}
                 </div>
               )}
               {pwSuccess && (
-                <div style={{ background: 'rgba(34,197,94,0.1)', border: '1px solid rgba(34,197,94,0.3)', borderRadius: 8, padding: '10px 14px', marginBottom: 16, color: '#86EFAC', fontSize: 13 }}>
-                  ✅ {pwSuccess}
+                <div className="rounded-lg px-3.5 py-2.5 text-sm bg-scanPass-bg text-scanPass border border-scanPass/30">
+                  {pwSuccess}
                 </div>
               )}
-              <div style={{ display: 'grid', gap: 14 }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Password Lama *</label>
-                  <input className="input" type="password" value={pwForm.current_password} onChange={e => setPwForm(p => ({ ...p, current_password: e.target.value }))} placeholder="Masukkan password lama" required />
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Password Baru *</label>
-                  <input className="input" type="password" value={pwForm.new_password} onChange={e => setPwForm(p => ({ ...p, new_password: e.target.value }))} placeholder="Minimal 6 karakter" required />
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Konfirmasi Password Baru *</label>
-                  <input className="input" type="password" value={pwForm.confirm_password} onChange={e => setPwForm(p => ({ ...p, confirm_password: e.target.value }))} placeholder="Ulangi password baru" required />
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 4 }}>
-                  <button type="button" className="btn btn-secondary" onClick={() => setShowPasswordModal(false)}>Batal</button>
-                  <button type="submit" className="btn btn-primary" disabled={pwLoading}>
-                    {pwLoading ? 'Menyimpan...' : 'Simpan Password'}
-                  </button>
-                </div>
+              <div>
+                <label className="block text-xs font-semibold text-muted mb-1.5 uppercase tracking-wider">
+                  Password Lama *
+                </label>
+                <input
+                  className="input"
+                  type="password"
+                  value={pwForm.current_password}
+                  onChange={(e) => setPwForm((p) => ({ ...p, current_password: e.target.value }))}
+                  placeholder="Masukkan password lama"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-muted mb-1.5 uppercase tracking-wider">
+                  Password Baru *
+                </label>
+                <input
+                  className="input"
+                  type="password"
+                  value={pwForm.new_password}
+                  onChange={(e) => setPwForm((p) => ({ ...p, new_password: e.target.value }))}
+                  placeholder="Minimal 6 karakter"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-muted mb-1.5 uppercase tracking-wider">
+                  Konfirmasi Password Baru *
+                </label>
+                <input
+                  className="input"
+                  type="password"
+                  value={pwForm.confirm_password}
+                  onChange={(e) => setPwForm((p) => ({ ...p, confirm_password: e.target.value }))}
+                  placeholder="Ulangi password baru"
+                  required
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowPasswordModal(false)}>
+                  Batal
+                </button>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={pwLoading}>
+                  {pwLoading ? 'Menyimpan...' : 'Simpan Password'}
+                </button>
               </div>
             </form>
           </div>
         </div>
       )}
-
-      <style>{`
-        @media (min-width: 768px) {
-          .sidebar-desktop { display: block !important; }
-          .main-content { margin-left: 220px; }
-          .mobile-header { display: none !important; }
-        }
-      `}</style>
     </div>
   );
 }

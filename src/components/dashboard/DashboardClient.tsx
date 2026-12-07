@@ -39,7 +39,7 @@ export default function DashboardClient({ user, todayLabel, pagiSubmitted, soreS
       </div>
 
       {/* Sprint Status Card */}
-      <div className="card" style={{ marginBottom: 20, background: 'linear-gradient(135deg, rgba(201,168,76,0.08), rgba(201,168,76,0.02))' }}>
+      <div className="card" style={{ marginBottom: 20, background: 'linear-gradient(135deg, rgba(215,175,124,0.10), rgba(215,175,124,0.02))' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
           <div>
             <h3 style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 8 }}>Status Sprint Hari Ini</h3>
@@ -77,7 +77,7 @@ export default function DashboardClient({ user, todayLabel, pagiSubmitted, soreS
               <YAxis tick={{ fill: 'var(--text-muted)', fontSize: 11 }} axisLine={false} tickLine={false} />
               <Tooltip
                 contentStyle={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--text-primary)', fontSize: 12 }}
-                cursor={{ fill: 'rgba(201,168,76,0.08)' }}
+                cursor={{ fill: 'rgba(215,175,124,0.10)' }}
               />
               <Bar dataKey="Sprint" fill="var(--gold)" radius={[4, 4, 0, 0]} />
             </BarChart>
@@ -201,7 +201,7 @@ function KpiWidget({ brandId, weekLabel }: { brandId: string; weekLabel: string 
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
         <div>
           <h3 style={{ fontSize: 14, fontWeight: 600 }}>Progress KPI — {weekLabel}</h3>
-          {frozen && <div style={{ fontSize: 11, color: '#93C5FD', marginTop: 2 }}>🔒 Frozen dari Weekly Report</div>}
+          {frozen && <div style={{ fontSize: 11, color: 'var(--blue)', marginTop: 2 }}>🔒 Frozen dari Weekly Report</div>}
         </div>
         <Link href="/kpi-monitor" style={{ fontSize: 12, color: 'var(--gold)', textDecoration: 'none' }}>Detail →</Link>
       </div>

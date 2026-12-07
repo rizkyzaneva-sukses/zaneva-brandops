@@ -9,12 +9,31 @@ module.exports = {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['DM Sans', 'sans-serif'],
-        display: ['DM Serif Display', 'serif'],
+        sans: ['var(--font-inter)', 'system-ui', 'sans-serif'],
+        display: ['var(--font-jakarta)', 'system-ui', 'sans-serif'],
+        mono: ['var(--font-mono)', 'ui-monospace', 'monospace'],
       },
       colors: {
-        gold: '#C9A84C',
-        'gold-light': '#E8C76A',
+        canvas: 'rgb(var(--c-canvas) / <alpha-value>)',
+        surface: 'rgb(var(--c-surface) / <alpha-value>)',
+        subtle: 'rgb(var(--c-subtle) / <alpha-value>)',
+        line: 'rgb(var(--c-line) / <alpha-value>)',
+        ink: 'rgb(var(--c-ink) / <alpha-value>)',
+        muted: 'rgb(var(--c-muted) / <alpha-value>)',
+        gold: '#D7AF7C',
+        'gold-light': '#E6C495',
+        amberOps: {
+          DEFAULT: 'rgb(var(--c-amber) / <alpha-value>)',
+          bg: 'rgb(var(--c-amber-bg) / <alpha-value>)',
+        },
+        scanPass: {
+          DEFAULT: 'rgb(var(--c-pass) / <alpha-value>)',
+          bg: 'rgb(var(--c-pass-bg) / <alpha-value>)',
+        },
+        scanBlock: {
+          DEFAULT: 'rgb(var(--c-block) / <alpha-value>)',
+          bg: 'rgb(var(--c-block-bg) / <alpha-value>)',
+        },
       },
     },
   },

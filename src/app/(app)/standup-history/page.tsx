@@ -169,7 +169,7 @@ export default function StandupHistoryPage() {
       <div style={{ display: 'flex', gap: 0, marginBottom: 24, background: 'var(--bg-surface)', padding: 4, borderRadius: 10, width: 'fit-content', border: '1px solid var(--border)' }}>
         {(['history', 'kehadiran'] as const).map(t => (
           <button key={t} onClick={() => setPageTab(t)}
-            style={{ padding: '8px 20px', borderRadius: 8, border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 600, background: pageTab === t ? 'var(--gold)' : 'transparent', color: pageTab === t ? '#0A0E1A' : 'var(--text-secondary)', transition: 'all 0.15s' }}>
+            style={{ padding: '8px 20px', borderRadius: 8, border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 600, background: pageTab === t ? 'var(--gold-fill)' : 'transparent', color: pageTab === t ? '#0B0B0B' : 'var(--text-secondary)', transition: 'background-color 140ms ease, color 140ms ease' }}>
             {t === 'history' ? '🕐 History' : '📅 Kehadiran'}
           </button>
         ))}

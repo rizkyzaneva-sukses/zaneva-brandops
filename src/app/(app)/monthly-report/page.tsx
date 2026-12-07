@@ -263,7 +263,7 @@ export default function MonthlyReportPage() {
             background: editingReport.status === 'needs_revision' ? 'rgba(245,158,11,0.12)' : 'rgba(16,185,129,0.1)',
             border: `1px solid ${editingReport.status === 'needs_revision' ? 'rgba(245,158,11,0.4)' : 'rgba(16,185,129,0.35)'}`,
           }}>
-            <div style={{ fontSize: 12, fontWeight: 700, color: editingReport.status === 'needs_revision' ? '#FCD34D' : '#6EE7B7', marginBottom: 4 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: editingReport.status === 'needs_revision' ? 'var(--amber)' : 'var(--green)', marginBottom: 4 }}>
               {editingReport.status === 'needs_revision' ? '↩️ Catatan Revisi dari Owner' : '💬 Catatan Review Owner'}
               {editingReport.reviewed_by ? ` (${editingReport.reviewed_by})` : ''}
             </div>

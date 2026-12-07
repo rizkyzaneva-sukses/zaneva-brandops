@@ -193,7 +193,7 @@ export default function ActionTrackerPage() {
                       </td>
                       <td style={{ fontWeight: 500 }}>{it.owner || '—'}</td>
                       <td>
-                        <div style={{ fontSize: 13, color: it.is_overdue ? '#FCA5A5' : 'var(--text-secondary)', fontWeight: it.is_overdue ? 600 : 400 }}>
+                        <div style={{ fontSize: 13, color: it.is_overdue ? 'var(--red)' : 'var(--text-secondary)', fontWeight: it.is_overdue ? 600 : 400 }}>
                           {it.due_date || '—'}
                         </div>
                         {it.is_overdue && <span className="badge status-behind" style={{ fontSize: 9, marginTop: 3 }}>OVERDUE</span>}

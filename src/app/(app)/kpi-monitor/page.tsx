@@ -162,7 +162,7 @@ function KpiMonitorContent() {
               {/* View toggle */}
               <div style={{ display: 'flex', gap: 4, background: 'var(--bg-surface)', padding: 3, borderRadius: 8, border: '1px solid var(--border)' }}>
                 {(['today', 'week'] as const).map(v => (
-                  <button key={v} onClick={() => setView(v)} style={{ padding: '6px 16px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 600, background: view === v ? 'var(--gold)' : 'transparent', color: view === v ? '#0A0E1A' : 'var(--text-secondary)' }}>
+                  <button key={v} onClick={() => setView(v)} style={{ padding: '6px 16px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 600, background: view === v ? 'var(--gold-fill)' : 'transparent', color: view === v ? '#0B0B0B' : 'var(--text-secondary)' }}>
                     {v === 'today' ? 'Hari Ini' : 'Minggu Ini'}
                   </button>
                 ))}
@@ -178,7 +178,7 @@ function KpiMonitorContent() {
       <div style={{ display: 'flex', gap: 0, marginBottom: 24, background: 'var(--bg-surface)', padding: 4, borderRadius: 10, width: 'fit-content', border: '1px solid var(--border)' }}>
         {(['monitor', 'trend'] as const).map(t => (
           <button key={t} onClick={() => setPageTab(t)}
-            style={{ padding: '8px 20px', borderRadius: 8, border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 600, background: pageTab === t ? 'var(--gold)' : 'transparent', color: pageTab === t ? '#0A0E1A' : 'var(--text-secondary)', transition: 'all 0.15s' }}>
+            style={{ padding: '8px 20px', borderRadius: 8, border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 600, background: pageTab === t ? 'var(--gold-fill)' : 'transparent', color: pageTab === t ? '#0B0B0B' : 'var(--text-secondary)', transition: 'background-color 140ms ease, color 140ms ease' }}>
             {t === 'monitor' ? '📊 Monitor' : '📈 Trend'}
           </button>
         ))}
@@ -194,11 +194,11 @@ function KpiMonitorContent() {
           ) : (
             <>
               {hasWeeklyReport && view === 'week' ? (
-                <div style={{ padding: '10px 16px', background: 'rgba(59,130,246,0.1)', border: '1px solid rgba(59,130,246,0.3)', borderRadius: 8, marginBottom: 16, fontSize: 13, color: '#93C5FD' }}>
+                <div style={{ padding: '10px 16px', background: 'rgba(59,130,246,0.1)', border: '1px solid rgba(59,130,246,0.3)', borderRadius: 8, marginBottom: 16, fontSize: 13, color: 'var(--blue)' }}>
                   🔒 <b>Frozen</b> — angka dari Weekly Report submitted. Edit standup tidak mengubah monitor sampai WR diubah/dihapus.
                 </div>
               ) : (
-                <div style={{ padding: '10px 16px', background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.25)', borderRadius: 8, marginBottom: 16, fontSize: 13, color: '#6EE7B7' }}>
+                <div style={{ padding: '10px 16px', background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.25)', borderRadius: 8, marginBottom: 16, fontSize: 13, color: 'var(--green)' }}>
                   📡 <b>Live</b> — agregasi real-time dari daily log sprint sore{view === 'today' ? ' (hari ini saja)' : ''}. Target tetap target mingguan.
                 </div>
               )}
@@ -254,7 +254,7 @@ function KpiMonitorContent() {
                             <td style={{ fontWeight: 500 }}>{formatNum(kpi.target_value, kpi.unit)}</td>
                             <td>
                               <span style={{ fontWeight: 500 }}>{kpi.actual_value !== null ? formatNum(kpi.actual_value, kpi.unit) : '—'}</span>
-                              {kpi.is_from_weekly_report && <span style={{ fontSize: 10, color: '#93C5FD', marginLeft: 4 }}>WR</span>}
+                              {kpi.is_from_weekly_report && <span style={{ fontSize: 10, color: 'var(--blue)', marginLeft: 4, fontWeight: 600 }}>WR</span>}
                             </td>
                             <td>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -273,7 +273,7 @@ function KpiMonitorContent() {
                                     {kpi.pace_label}
                                   </span>
                                   {paceBehind && kpi.required_daily != null && kpi.required_daily > 0 && (
-                                    <div style={{ fontSize: 10, color: '#FCA5A5', marginTop: 4 }}>
+                                    <div style={{ fontSize: 10, color: 'var(--red)', marginTop: 4 }}>
                                       Butuh {formatNum(kpi.required_daily, kpi.unit)}/hari
                                     </div>
                                   )}

@@ -505,7 +505,7 @@ export default function PengaturanPage() {
       <div style={{ display: 'flex', gap: 0, marginBottom: 24, background: 'var(--bg-surface)', padding: 4, borderRadius: 10, width: 'fit-content', border: '1px solid var(--border)' }}>
         {tabs.map(tab => (
           <button key={tab} onClick={() => setActiveTab(tab)}
-            style={{ padding: '8px 20px', borderRadius: 8, border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 600, background: activeTab === tab ? 'var(--gold)' : 'transparent', color: activeTab === tab ? '#0A0E1A' : 'var(--text-secondary)', transition: 'all 0.15s' }}>
+            style={{ padding: '8px 20px', borderRadius: 8, border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 600, background: activeTab === tab ? 'var(--gold-fill)' : 'transparent', color: activeTab === tab ? '#0B0B0B' : 'var(--text-secondary)', transition: 'background-color 140ms ease, color 140ms ease' }}>
             {tab}
           </button>
         ))}
@@ -1099,8 +1099,8 @@ export default function PengaturanPage() {
                             fontWeight: 600,
                             cursor: 'pointer',
                             border: '1px solid var(--border)',
-                            background: checked ? 'var(--gold)' : 'var(--bg-surface)',
-                            color: checked ? '#0A0E1A' : 'var(--text-secondary)',
+                            background: checked ? 'var(--gold-fill)' : 'var(--bg-surface)',
+                            color: checked ? '#0B0B0B' : 'var(--text-secondary)',
                           }}
                         >
                           {w.label}

@@ -180,8 +180,8 @@ export default function StandupQuestionsEditor({ onToast }: { onToast: (msg: str
                   cursor: 'pointer',
                   fontSize: 12,
                   fontWeight: 600,
-                  background: session === s ? 'var(--gold)' : 'transparent',
-                  color: session === s ? '#0A0E1A' : 'var(--text-secondary)',
+                  background: session === s ? 'var(--gold-fill)' : 'transparent',
+                  color: session === s ? '#0B0B0B' : 'var(--text-secondary)',
                 }}
               >
                 {s === 'pagi' ? '☀️ Sprint Pagi' : '🌆 Sprint Sore'}

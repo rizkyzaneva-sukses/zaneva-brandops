@@ -322,8 +322,8 @@ export default function AnnualTargetPage() {
           onClick={() => setTab('ytd')}
           style={{
             padding: '8px 20px', borderRadius: 8, border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 600,
-            background: tab === 'ytd' ? 'var(--gold)' : 'transparent',
-            color: tab === 'ytd' ? '#0A0E1A' : 'var(--text-secondary)',
+            background: tab === 'ytd' ? 'var(--gold-fill)' : 'transparent',
+            color: tab === 'ytd' ? '#0B0B0B' : 'var(--text-secondary)',
           }}
         >
           📊 Dashboard YTD &amp; Proyeksi
@@ -332,8 +332,8 @@ export default function AnnualTargetPage() {
           onClick={() => setTab('setup')}
           style={{
             padding: '8px 20px', borderRadius: 8, border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 600,
-            background: tab === 'setup' ? 'var(--gold)' : 'transparent',
-            color: tab === 'setup' ? '#0A0E1A' : 'var(--text-secondary)',
+            background: tab === 'setup' ? 'var(--gold-fill)' : 'transparent',
+            color: tab === 'setup' ? '#0B0B0B' : 'var(--text-secondary)',
           }}
         >
           🎯 Atur Target Tahunan &amp; Cascade
@@ -420,7 +420,7 @@ export default function AnnualTargetPage() {
                   formatter={(value: number) => activeChartKpi ? formatNum(value, activeChartKpi.unit) : value}
                 />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
-                <Bar dataKey="Target" fill="rgba(201,168,76,0.45)" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="Target" fill="#D7AF7C" fillOpacity={0.55} radius={[4, 4, 0, 0]} />
                 <Bar dataKey="Aktual" fill="#10B981" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
@@ -485,7 +485,7 @@ export default function AnnualTargetPage() {
         /* SETUP TAB */
         <div>
           {!isOwner && (
-            <div style={{ padding: '12px 16px', background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.3)', borderRadius: 10, marginBottom: 16, fontSize: 13, color: '#FCD34D' }}>
+            <div style={{ padding: '12px 16px', background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.3)', borderRadius: 10, marginBottom: 16, fontSize: 13, color: 'var(--amber)' }}>
               Mode baca saja — hanya Owner/Admin yang dapat menyimpan perubahan Target Tahunan.
             </div>
           )}

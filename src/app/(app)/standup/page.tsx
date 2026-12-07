@@ -330,7 +330,7 @@ function StandupContent() {
       </div>
 
       {isBackdate && (
-        <div style={{ padding: '10px 14px', background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.35)', borderRadius: 10, marginBottom: 18, fontSize: 13, color: '#FCD34D' }}>
+        <div style={{ padding: '10px 14px', background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.35)', borderRadius: 10, marginBottom: 18, fontSize: 13, color: 'var(--amber)' }}>
           📌 <b>Mode Input Susulan</b> — Anda sedang mengisi/merevisi Daily Sprint untuk tanggal <b>{selectedDate}</b>.
         </div>
       )}
@@ -343,8 +343,8 @@ function StandupContent() {
             onClick={() => { setTab(t); setShowFeedback(false); setIsEditingSubmitted(false); setAnswers({}); setDailyLog({}); setContentLog({}); }}
             style={{
               padding: '8px 24px', borderRadius: 8, border: 'none', cursor: 'pointer', fontWeight: 600, fontSize: 13,
-              background: tab === t ? 'var(--gold)' : 'transparent',
-              color: tab === t ? '#0A0E1A' : 'var(--text-secondary)',
+              background: tab === t ? 'var(--gold-fill)' : 'transparent',
+              color: tab === t ? '#0B0B0B' : 'var(--text-secondary)',
               transition: 'all 0.15s',
             }}
           >
