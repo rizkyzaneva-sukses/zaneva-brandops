@@ -90,6 +90,16 @@ export default function PengaturanPage() {
   const [deleteUser, setDeleteUser] = useState<User | null>(null);
   const [togglingUserId, setTogglingUserId] = useState<string | null>(null);
 
+  // Year Archive state (Owner)
+  const [yearStats, setYearStats] = useState<{
+    year: number;
+    is_archived: boolean;
+    archived_by: string | null;
+    archived_at: string | null;
+    counts: { standups: number; weekly_reports: number; monthly_reports: number; annual_targets: number; daily_reports: number };
+  }[]>([]);
+  const [archivingYear, setArchivingYear] = useState<number | null>(null);
+
   // Telegram state
   const [telegramConfigs, setTelegramConfigs] = useState<{ id: string; name: string; bot_token: string; chat_id: string; topic_daily: string; topic_weekly: string; daily_pic_dwi_chat_id: string | null; daily_pic_kania_chat_id: string | null; pic_recipients?: TelegramPic[]; active_days?: string; is_active: boolean; schedule_daily: string; schedule_weekly: string }[]>([]);
   const [showTelegramModal, setShowTelegramModal] = useState(false);
@@ -98,11 +108,42 @@ export default function PengaturanPage() {
 
   const showToast = (msg: string) => { setToast(msg); setTimeout(() => setToast(''), 3000); };
 
+  const loadYearArchiveStats = () => {
+    fetch('/api/admin/year-archive?include_stats=1')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (Array.isArray(d?.year_stats)) setYearStats(d.year_stats);
+      })
+      .catch(() => {});
+  };
+
+  async function handleToggleArchiveYear(year: number, nextArchived: boolean) {
+    const msg = nextArchived
+      ? `Arsipkan Tahun ${year} (Read-Only)?\n\nData ${year} TIDAK dihapus — tetap bisa dibuka lewat filter Arsip, dipresentasikan Slide 16:9 / PPTX, dan dipakai untuk pembanding YoY. Namun tidak bisa diedit sampai kunci arsip dibuka.`
+      : `Buka kembali kunci arsip Tahun ${year} agar bisa diedit lagi?`;
+    if (!confirm(msg)) return;
+    setArchivingYear(year);
+    const res = await fetch('/api/admin/year-archive', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ year, is_archived: nextArchived }),
+    });
+    const out = await res.json().catch(() => ({}));
+    setArchivingYear(null);
+    if (res.ok) {
+      showToast(`✅ ${out.message || 'Status arsip diperbarui'}`);
+      loadYearArchiveStats();
+    } else {
+      showToast(`❌ ${out.error || 'Gagal memperbarui arsip'}`);
+    }
+  }
+
   useEffect(() => {
     fetch('/api/auth/me').then(r => r.json()).then(d => setCurrentUser(d.user));
     fetch('/api/brands').then(r => r.json()).then(setBrands);
     fetch('/api/users').then(r => r.json()).then(setUsers);
     fetch('/api/telegram/config').then(r => r.ok ? r.json() : []).then(setTelegramConfigs);
+    loadYearArchiveStats();
   }, []);
 
   useEffect(() => {
@@ -1139,6 +1180,94 @@ export default function PengaturanPage() {
       {/* SISTEM TAB */}
       {activeTab === 'Sistem (Owner)' && currentUser?.role === 'owner' && (
         <div style={{ display: 'grid', gap: 24 }}>
+          <div className="card" style={{ border: '1px solid rgba(215,175,124,0.35)', background: 'rgba(215,175,124,0.05)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+              <div>
+                <h3 style={{ fontSize: 16, fontWeight: 700, color: 'var(--gold)', marginBottom: 6 }}>📦 Arsip Tahun (Read-Only) &amp; Backup Tahunan</h3>
+                <p style={{ fontSize: 13, color: 'var(--text-secondary)', maxWidth: 740 }}>
+                  Setelah tutup buku (misal akhir 2026), arsipkan tahun tersebut agar terkunci <strong>Read-Only</strong> dan tidak bercampur di daftar WRM/MRM/Action Tracker tahun baru (2027).
+                  Data tetap utuh 100% di database untuk Presentasi 16:9, Download PPTX, dan pembanding <strong>YoY</strong> di Dashboard YTD.
+                </p>
+              </div>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={loadYearArchiveStats}>🔄 Refresh</button>
+            </div>
+
+            {yearStats.length === 0 ? (
+              <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '12px 0' }}>Memuat ringkasan data per tahun...</div>
+            ) : (
+              <div style={{ overflowX: 'auto' }}>
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Tahun</th>
+                      <th>Status</th>
+                      <th>Ringkasan Data</th>
+                      <th>Aksi Arsip &amp; Backup</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {yearStats.map((ys) => (
+                      <tr key={ys.year}>
+                        <td style={{ fontWeight: 700, fontSize: 15 }}>{ys.year}</td>
+                        <td>
+                          {ys.is_archived ? (
+                            <div>
+                              <span className="badge" style={{ background: 'rgba(215,175,124,0.18)', color: 'var(--gold)', border: '1px solid rgba(215,175,124,0.4)' }}>
+                                📦 Diarsipkan (Read-Only)
+                              </span>
+                              {ys.archived_by && (
+                                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3 }}>
+                                  oleh {ys.archived_by}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="badge status-achieved">✅ Tahun Aktif</span>
+                          )}
+                        </td>
+                        <td style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                            <span>WRM: <strong>{ys.counts.weekly_reports}</strong></span>
+                            <span>·</span>
+                            <span>MRM: <strong>{ys.counts.monthly_reports}</strong></span>
+                            <span>·</span>
+                            <span>Target: <strong>{ys.counts.annual_targets}</strong></span>
+                            <span>·</span>
+                            <span>Sprint: <strong>{ys.counts.standups}</strong></span>
+                          </div>
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              className={ys.is_archived ? 'btn btn-secondary btn-sm' : 'btn btn-primary btn-sm'}
+                              disabled={archivingYear === ys.year}
+                              onClick={() => handleToggleArchiveYear(ys.year, !ys.is_archived)}
+                            >
+                              {archivingYear === ys.year
+                                ? 'Memproses...'
+                                : ys.is_archived
+                                  ? '🔓 Buka Kunci Arsip'
+                                  : `📦 Arsipkan ${ys.year}`}
+                            </button>
+                            <a
+                              href={`/api/admin/year-backup?year=${ys.year}`}
+                              download={`ZANEVA_Backup_${ys.year}.json`}
+                              className="btn btn-secondary btn-sm"
+                              style={{ textDecoration: 'none' }}
+                            >
+                              ⬇️ Backup JSON {ys.year}
+                            </a>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
           <div className="card" style={{ border: '1px solid rgba(34,197,94,0.25)', background: 'rgba(34,197,94,0.05)' }}>
             <h3 style={{ fontSize: 16, fontWeight: 600, color: '#22C55E', marginBottom: 8 }}>Import Data JSON</h3>
             <p style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 16 }}>

@@ -5,6 +5,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { sessionOptions, SessionData } from '@/lib/session';
 import { createActionItem, normalizeActionItems, type ActionItemStatus } from '@/lib/utils';
+import { extractYearFromDate, isYearArchived } from '@/lib/yearArchive';
 
 export async function GET(req: NextRequest) {
   const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
@@ -16,6 +17,7 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const brand_id = searchParams.get('brand_id');
   const month_year = searchParams.get('month_year');
+  const yearParam = searchParams.get('year');
 
   const where: Record<string, unknown> = {};
   if (['owner', 'admin'].includes(session.user.role)) {
@@ -23,7 +25,11 @@ export async function GET(req: NextRequest) {
   } else {
     where.brand_id = session.user.brand_id;
   }
-  if (month_year) where.month_year = month_year;
+  if (month_year) {
+    where.month_year = month_year;
+  } else if (yearParam && yearParam !== 'all' && /^\d{4}$/.test(yearParam)) {
+    where.month_year = { startsWith: `${yearParam}-` };
+  }
 
   const reports = await prisma.monthlyReport.findMany({ where, orderBy: { month_year: 'desc' } });
   return NextResponse.json(reports);
@@ -43,6 +49,13 @@ export async function POST(req: NextRequest) {
 
   if (session.user.role === 'brand_manager' && data.brand_id !== session.user.brand_id) {
     return NextResponse.json({ error: 'Hanya brand sendiri yang bisa disimpan' }, { status: 403 });
+  }
+
+  const targetYear = extractYearFromDate(data.month_year);
+  if (await isYearArchived(targetYear)) {
+    return NextResponse.json({
+      error: `Tahun ${targetYear} sudah diarsipkan (Read-Only). Buka kunci arsip di Pengaturan → Sistem jika perlu revisi.`,
+    }, { status: 423 });
   }
 
   const status = data.status || 'draft';
@@ -99,6 +112,13 @@ export async function PATCH(req: NextRequest) {
 
   const existing = await prisma.monthlyReport.findUnique({ where: { id: data.id } });
   if (!existing) return NextResponse.json({ error: 'Tidak ditemukan' }, { status: 404 });
+
+  const patchYear = extractYearFromDate(existing.month_year);
+  if (await isYearArchived(patchYear)) {
+    return NextResponse.json({
+      error: `Tahun ${patchYear} sudah diarsipkan (Read-Only). Buka kunci arsip di Pengaturan → Sistem jika perlu revisi.`,
+    }, { status: 423 });
+  }
 
   if (session.user.role === 'brand_manager' && existing.brand_id !== session.user.brand_id) {
     return NextResponse.json({ error: 'Hanya laporan brand sendiri yang dapat diubah' }, { status: 403 });

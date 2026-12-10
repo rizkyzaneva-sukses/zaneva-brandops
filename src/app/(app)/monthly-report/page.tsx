@@ -72,13 +72,43 @@ export default function MonthlyReportPage() {
   const [reviewNotes, setReviewNotes] = useState('');
   const [presentingReport, setPresentingReport] = useState<MonthlyReport | null>(null);
   const [exportingId, setExportingId] = useState<string | null>(null);
-  const monthOptions = getMonthOptions(6);
+  const currentYear = new Date().getFullYear();
+  const [selectedYearFilter, setSelectedYearFilter] = useState<string>(String(currentYear));
+  const [listBrandFilter, setListBrandFilter] = useState<string>('');
+  const [archivedYears, setArchivedYears] = useState<number[]>([]);
+  const monthOptions = getMonthOptions(12);
+  const yearFilterOptions = Array.from(new Set([currentYear + 1, currentYear, currentYear - 1, ...archivedYears])).sort((a, b) => b - a);
+  const isArchivedMonth = (monthYear?: string) => {
+    const m = String(monthYear || '').match(/^(\d{4})/);
+    return m ? archivedYears.includes(parseInt(m[1], 10)) : false;
+  };
+  const viewingArchivedYear = selectedYearFilter !== 'all' && archivedYears.includes(parseInt(selectedYearFilter, 10));
+
+  function loadMonthlyReports(yearVal = selectedYearFilter, brandVal = listBrandFilter) {
+    const params = new URLSearchParams();
+    if (yearVal && yearVal !== 'all') params.set('year', yearVal);
+    if (brandVal) params.set('brand_id', brandVal);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    fetch(`/api/monthly-reports${qs}`)
+      .then((r) => r.json())
+      .then((list) => { if (Array.isArray(list)) setReports(list); })
+      .catch(() => {});
+  }
 
   useEffect(() => {
     fetch('/api/auth/me').then(r => r.json()).then(d => { setUser(d.user); if (d.user?.brand_id) setSelectedBrand(d.user.brand_id); });
-    fetch('/api/brands?status=active').then(r => r.json()).then(setBrands);
-    fetch('/api/monthly-reports').then(r => r.json()).then(setReports);
+    fetch('/api/brands?status=active').then(r => r.json()).then((list) => { if (Array.isArray(list)) setBrands(list); });
+    fetch('/api/admin/year-archive').then(r => r.json()).then((d) => {
+      if (Array.isArray(d?.archived_years)) {
+        setArchivedYears(d.archived_years.map((x: { year: number }) => x.year));
+      }
+    }).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    loadMonthlyReports(selectedYearFilter, listBrandFilter);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedYearFilter, listBrandFilter]);
 
   async function loadMonthData() {
     if (!selectedBrand || !selectedMonth) return;
@@ -188,7 +218,7 @@ export default function MonthlyReportPage() {
     if (res.ok) {
       setToast(status === 'submitted' ? '✅ Monthly Report disubmit!' : '💾 Draft tersimpan');
       setTimeout(() => setToast(''), 3000);
-      fetch('/api/monthly-reports').then(r => r.json()).then(setReports);
+      loadMonthlyReports();
       if (status === 'submitted') setView('list');
     } else {
       const d = await res.json().catch(() => ({}));
@@ -242,7 +272,7 @@ export default function MonthlyReportPage() {
       setTimeout(() => setToast(''), 3000);
       setReviewModalReport(null);
       setReviewNotes('');
-      fetch('/api/monthly-reports').then(r => r.json()).then(setReports);
+      loadMonthlyReports();
     }
   }
 
@@ -534,10 +564,49 @@ export default function MonthlyReportPage() {
 
   return (
     <div>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 24 }}>
-        <h1 style={{ fontSize: 24, fontWeight: 700 }}>Monthly Report</h1>
-        <button className="btn btn-primary" onClick={() => { setScorecard([]); setWeeksIncluded(0); setNarasi({ keberhasilan: '', kegagalan: '', insight_kompetitor: '', rencana_strategis: '' }); setActionItems([]); setEditingReport(null); setView('form'); }}>+ Buat Monthly Report</button>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18, flexWrap: 'wrap', gap: 12 }}>
+        <div>
+          <h1 style={{ fontSize: 24, fontWeight: 700, marginBottom: 4 }}>Monthly Report</h1>
+          <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+            Filter per tahun agar daftar MRM rapi &amp; arsip tahun sebelumnya tetap aman dibuka kapan saja
+          </p>
+        </div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <select
+            className="input"
+            style={{ width: 'auto' }}
+            value={selectedYearFilter}
+            onChange={(e) => setSelectedYearFilter(e.target.value)}
+          >
+            {yearFilterOptions.map((y) => (
+              <option key={y} value={String(y)}>
+                Tahun {y}{archivedYears.includes(y) ? ' (Arsip)' : ''}
+              </option>
+            ))}
+            <option value="all">Semua Tahun</option>
+          </select>
+          {user && ['owner', 'admin'].includes(user.role) && brands.length > 0 && (
+            <select
+              className="input"
+              style={{ width: 'auto' }}
+              value={listBrandFilter}
+              onChange={(e) => setListBrandFilter(e.target.value)}
+            >
+              <option value="">Semua Brand</option>
+              {brands.map((b) => (
+                <option key={b.id} value={b.id}>{b.name}</option>
+              ))}
+            </select>
+          )}
+          <button className="btn btn-primary" onClick={() => { setScorecard([]); setWeeksIncluded(0); setNarasi({ keberhasilan: '', kegagalan: '', insight_kompetitor: '', rencana_strategis: '' }); setActionItems([]); setEditingReport(null); setView('form'); }}>+ Buat Monthly Report</button>
+        </div>
       </div>
+
+      {viewingArchivedYear && (
+        <div style={{ marginBottom: 16, padding: '10px 14px', borderRadius: 10, background: 'rgba(215,175,124,0.12)', border: '1px solid rgba(215,175,124,0.35)', fontSize: 13, color: 'var(--gold)' }}>
+          📦 <strong>Mode Arsip Tahun {selectedYearFilter} (Read-Only)</strong> — Data terkunci aman. Kamu tetap bisa membuka <strong>Presentasi 16:9</strong> atau <strong>Download PPTX</strong>.
+        </div>
+      )}
 
       <div className="card">
         <table className="table">
@@ -546,9 +615,10 @@ export default function MonthlyReportPage() {
           </thead>
           <tbody>
             {reports.length === 0 ? (
-              <tr><td colSpan={5} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 40 }}>Belum ada monthly report</td></tr>
+              <tr><td colSpan={5} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 40 }}>Belum ada monthly report untuk filter ini</td></tr>
             ) : reports.map(r => {
               const avgScore = r.scorecard?.length > 0 ? Math.round(r.scorecard.reduce((a: number, b: { score: number }) => a + b.score, 0) / r.scorecard.length) : 0;
+              const locked = isArchivedMonth(r.month_year);
               return (
                 <tr key={r.id}>
                   <td style={{ fontWeight: 500 }}>{r.month_label}</td>
@@ -557,7 +627,14 @@ export default function MonthlyReportPage() {
                     <span style={{ fontWeight: 700, color: avgScore >= 100 ? '#10B981' : avgScore >= 70 ? '#22C55E' : avgScore >= 50 ? '#F59E0B' : '#EF4444', fontSize: 15 }}>{avgScore}%</span>
                   </td>
                   <td>
-                    <span className={`badge ${STATUS_CLASS[r.status] || 'status-on-track'}`}>{r.status.replace('_', ' ')}</span>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <span className={`badge ${STATUS_CLASS[r.status] || 'status-on-track'}`}>{r.status.replace('_', ' ')}</span>
+                      {locked && (
+                        <span className="badge" style={{ background: 'rgba(215,175,124,0.16)', color: 'var(--gold)', border: '1px solid rgba(215,175,124,0.35)', fontSize: 10 }}>
+                          📦 Arsip
+                        </span>
+                      )}
+                    </div>
                     {r.review_notes && (
                       <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4, maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.review_notes}>
                         💬 {r.review_notes}
@@ -583,11 +660,13 @@ export default function MonthlyReportPage() {
                         <Download className="w-3.5 h-3.5" />
                         {exportingId === r.id ? '...' : 'PPTX'}
                       </button>
-                      <button className="btn btn-ghost btn-sm" onClick={() => openEdit(r)}>Edit</button>
-                      {user && ['owner', 'admin'].includes(user.role) && ['submitted', 'needs_revision'].includes(r.status) && (
+                      {!locked && (
+                        <button className="btn btn-ghost btn-sm" onClick={() => openEdit(r)}>Edit</button>
+                      )}
+                      {!locked && user && ['owner', 'admin'].includes(user.role) && ['submitted', 'needs_revision'].includes(r.status) && (
                         <button className="btn btn-ghost btn-sm" style={{ color: '#10B981' }} onClick={() => openReviewModal(r)}>Review ✓</button>
                       )}
-                      {user && ['owner', 'admin'].includes(user.role) && r.status === 'reviewed' && (
+                      {!locked && user && ['owner', 'admin'].includes(user.role) && r.status === 'reviewed' && (
                         <button className="btn btn-ghost btn-sm" onClick={() => openReviewModal(r)}>Edit Review</button>
                       )}
                     </div>
@@ -655,26 +734,29 @@ export default function MonthlyReportPage() {
           </div>
         </div>
       )}
-      {presentingReport && (
+      {presentingReport && (() => {
+        const deckLocked = isArchivedMonth(presentingReport.month_year);
+        return (
         <ReportDeckModal
           mode="monthly"
           report={presentingReport}
-          canReview={Boolean(user && ['owner', 'admin'].includes(user.role) && presentingReport.status !== 'draft')}
+          canReview={!deckLocked && Boolean(user && ['owner', 'admin'].includes(user.role) && presentingReport.status !== 'draft')}
           onClose={() => setPresentingReport(null)}
-          onEdit={() => {
+          onEdit={deckLocked ? undefined : () => {
             const target = presentingReport;
             setPresentingReport(null);
             openEdit(target);
           }}
-          onReview={() => {
+          onReview={deckLocked ? undefined : () => {
             const target = presentingReport;
             setPresentingReport(null);
             openReviewModal(target);
           }}
-          onAddMeetingAction={(item) => handleLiveAddMeetingAction(presentingReport.id, item)}
-          onToggleActionStatus={(actionId, status) => handleLiveToggleActionStatus(presentingReport.id, actionId, status)}
+          onAddMeetingAction={deckLocked ? undefined : (item) => handleLiveAddMeetingAction(presentingReport.id, item)}
+          onToggleActionStatus={deckLocked ? undefined : (actionId, status) => handleLiveToggleActionStatus(presentingReport.id, actionId, status)}
         />
-      )}
+        );
+      })()}
       {toast && <div className="toast toast-success">{toast}</div>}
     </div>
   );

@@ -21,6 +21,7 @@ import {
   selectAutoSumSources,
 } from '@/lib/utils';
 import { ensureOmzetLainnyaFixOnce } from '@/lib/kpiEngine';
+import { isYearArchived } from '@/lib/yearArchive';
 
 const MONTH_SHORT_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 
@@ -62,7 +63,21 @@ export async function GET(req: NextRequest) {
   const yearPeriods = getAllPeriodsForYear(year);
   const weekLabels = yearPeriods.map((p) => p.week_label);
 
-  const [kpiConfigs, annualTargets, weeklyTargets, weeklyReports, monthlyReports, standups] = await Promise.all([
+  const prevYear = year - 1;
+  const prevYearPeriods = getAllPeriodsForYear(prevYear);
+  const prevWeekLabels = prevYearPeriods.map((p) => p.week_label);
+
+  const [
+    kpiConfigs,
+    annualTargets,
+    weeklyTargets,
+    weeklyReports,
+    monthlyReports,
+    standups,
+    prevWeeklyReports,
+    prevMonthlyReports,
+    archivedFlag,
+  ] = await Promise.all([
     prisma.kpiBrandConfig.findMany({
       where: { brand_id, is_enabled: true, kpi_item: { is_active: true } },
       include: { kpi_item: true },
@@ -87,6 +102,13 @@ export async function GET(req: NextRequest) {
         status: 'submitted',
       },
     }),
+    prisma.weeklyReport.findMany({
+      where: { brand_id, week_label: { in: prevWeekLabels }, status: { in: ['submitted', 'reviewed'] } },
+    }),
+    prisma.monthlyReport.findMany({
+      where: { brand_id, month_year: { startsWith: `${prevYear}-` }, status: { in: ['submitted', 'reviewed'] } },
+    }),
+    isYearArchived(year),
   ]);
 
   kpiConfigs.sort((a, b) => a.kpi_item.order_num - b.kpi_item.order_num);
@@ -118,6 +140,22 @@ export async function GET(req: NextRequest) {
   const wrByWeekLabel = new Map<string, (typeof weeklyReports)[number]>();
   for (const wr of weeklyReports) {
     wrByWeekLabel.set(wr.week_label, wr);
+  }
+
+  // Previous year maps for YoY comparison
+  const prevMonthlyReportByIdx = new Map<number, (typeof prevMonthlyReports)[number]>();
+  for (const mr of prevMonthlyReports) {
+    const parts = mr.month_year.split('-');
+    const mIdx = parseInt(parts[1], 10) - 1;
+    if (mIdx >= 0 && mIdx <= 11) prevMonthlyReportByIdx.set(mIdx, mr);
+  }
+  const prevPeriodsByMonth: (typeof prevYearPeriods)[] = Array.from({ length: 12 }, () => []);
+  for (const p of prevYearPeriods) {
+    prevPeriodsByMonth[p.month_index].push(p);
+  }
+  const prevWrByWeekLabel = new Map<string, (typeof prevWeeklyReports)[number]>();
+  for (const wr of prevWeeklyReports) {
+    prevWrByWeekLabel.set(wr.week_label, wr);
   }
 
   const kpiRows = kpiConfigs.map((cfg) => {
@@ -238,6 +276,43 @@ export async function GET(req: NextRequest) {
           ? Math.round((ytdActual / elapsedMonths) * 12)
           : 0;
 
+    // Previous year monthly actuals (YoY): MonthlyReport > WeeklyReports
+    const monthlyPrevActuals: (number | null)[] = Array.from({ length: 12 }, (_, mIdx) => {
+      const mr = prevMonthlyReportByIdx.get(mIdx);
+      if (mr && Array.isArray(mr.scorecard)) {
+        const scEntry = (mr.scorecard as { kpi_name?: string; actual_monthly?: number }[]).find(
+          (e) => e.kpi_name?.toLowerCase() === kpi.name.toLowerCase()
+        );
+        if (scEntry && scEntry.actual_monthly !== undefined && scEntry.actual_monthly !== null) {
+          return Number(scEntry.actual_monthly) || 0;
+        }
+      }
+      const mPeriods = prevPeriodsByMonth[mIdx];
+      const periodValues: number[] = [];
+      for (const p of mPeriods) {
+        const wr = prevWrByWeekLabel.get(p.week_label);
+        if (wr && Array.isArray(wr.kpis)) {
+          const wrEntry = (wr.kpis as { kpi_item_id?: string; kpi_name?: string; actual?: string }[]).find(
+            (e) => e.kpi_item_id === kpi.id || e.kpi_name === kpi.name
+          );
+          if (wrEntry && wrEntry.actual !== '' && wrEntry.actual !== null && wrEntry.actual !== undefined) {
+            periodValues.push(parseNum(wrEntry.actual));
+          }
+        }
+      }
+      if (periodValues.length === 0) return null;
+      return rollupMonthlyValues(periodValues, aggMode);
+    });
+
+    const prevYtdSlice = monthlyPrevActuals.slice(0, ytdSliceLimit).filter((v): v is number => v !== null);
+    const prevYtdActual = prevYtdSlice.length > 0 ? rollupMonthlyValues(prevYtdSlice, aggMode) : 0;
+    const prevAllSlice = monthlyPrevActuals.filter((v): v is number => v !== null);
+    const prevAnnualActual = prevAllSlice.length > 0 ? rollupMonthlyValues(prevAllSlice, aggMode) : 0;
+    const yoyYtdPct =
+      prevYtdActual > 0 && ytdActual > 0
+        ? Math.round(((ytdActual - prevYtdActual) / prevYtdActual) * 1000) / 10
+        : null;
+
     return {
       kpi_item_id: kpi.id,
       kpi_name: kpi.name,
@@ -250,6 +325,10 @@ export async function GET(req: NextRequest) {
       monthly_weights: monthlyWeights,
       monthly_targets: monthlyTargets,
       monthly_actuals: monthlyActuals,
+      monthly_prev_actuals: monthlyPrevActuals,
+      prev_ytd_actual: prevYtdActual,
+      prev_annual_actual: prevAnnualActual,
+      yoy_ytd_pct: yoyYtdPct,
       ytd_target: ytdTarget,
       ytd_actual: ytdActual,
       ytd_gap: ytdActual - ytdTarget,
@@ -285,6 +364,8 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     year,
+    prev_year: prevYear,
+    is_archived: archivedFlag,
     brand_id: brand.id,
     brand_name: brand.name,
     current_month_index: currentMonthIdx,
@@ -299,6 +380,10 @@ export async function GET(req: NextRequest) {
       gmv_annual_pct: primaryKpi?.annual_pct || 0,
       gmv_projected: primaryKpi?.projected_annual || 0,
       gmv_gap: primaryKpi?.ytd_gap || 0,
+      gmv_prev_ytd_actual: primaryKpi?.prev_ytd_actual || 0,
+      gmv_prev_annual_actual: primaryKpi?.prev_annual_actual || 0,
+      gmv_yoy_pct: primaryKpi?.yoy_ytd_pct ?? null,
+      has_prev_year_data: kpiRows.some((k) => k.prev_annual_actual > 0),
       achieved_count: activeScored.filter((k) => k.ytd_status === 'achieved').length,
       on_track_count: activeScored.filter((k) => k.ytd_status === 'on_track').length,
       at_risk_count: activeScored.filter((k) => k.ytd_status === 'at_risk').length,
@@ -324,6 +409,12 @@ export async function POST(req: NextRequest) {
 
   if (!brand_id || !year || items.length === 0) {
     return NextResponse.json({ error: 'brand_id, year, dan items wajib diisi' }, { status: 400 });
+  }
+
+  if (await isYearArchived(year)) {
+    return NextResponse.json({
+      error: `Tahun ${year} sudah diarsipkan (Read-Only). Buka kunci arsip di Pengaturan → Sistem jika perlu mengubah target.`,
+    }, { status: 423 });
   }
 
   const brand = await prisma.brand.findUnique({ where: { id: brand_id } });

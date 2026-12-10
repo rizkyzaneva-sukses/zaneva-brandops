@@ -372,3 +372,12 @@ model TelegramDeliveryLog {
 
   @@index([delivery_type, scheduled_for])
 }
+
+model ArchivedYear {
+  year        Int      @id
+  is_archived Boolean  @default(true)
+  archived_by String?
+  archived_at DateTime @default(now())
+  notes       String?  @db.Text
+  updated_at  DateTime @updatedAt
+}

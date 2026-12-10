@@ -5,6 +5,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { sessionOptions, SessionData } from '@/lib/session';
 import { calcEffectivePct, createActionItem, normalizeActionItems, parseNum, type ActionItemStatus } from '@/lib/utils';
+import { extractYearFromDate, isYearArchived } from '@/lib/yearArchive';
 
 const FINAL_STATUSES = ['submitted', 'reviewed'] as const;
 
@@ -18,6 +19,7 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const brand_id = searchParams.get('brand_id');
   const week_label = searchParams.get('week_label');
+  const yearParam = searchParams.get('year');
 
   const where: Record<string, unknown> = {};
   if (['owner', 'admin'].includes(session.user.role)) {
@@ -26,6 +28,13 @@ export async function GET(req: NextRequest) {
     where.brand_id = session.user.brand_id;
   }
   if (week_label) where.week_label = week_label;
+  if (yearParam && yearParam !== 'all' && /^\d{4}$/.test(yearParam)) {
+    const y = parseInt(yearParam, 10);
+    where.week_start = {
+      gte: new Date(Date.UTC(y, 0, 1)),
+      lte: new Date(Date.UTC(y, 11, 31, 23, 59, 59, 999)),
+    };
+  }
 
   const reports = await prisma.weeklyReport.findMany({
     where,
@@ -58,6 +67,13 @@ export async function DELETE(req: NextRequest) {
     }, { status: 403 });
   }
 
+  const reportYear = extractYearFromDate(report.week_start);
+  if (await isYearArchived(reportYear)) {
+    return NextResponse.json({
+      error: `Tahun ${reportYear} sudah diarsipkan (Read-Only). Buka kunci arsip di Pengaturan → Sistem jika perlu mengubah.`,
+    }, { status: 423 });
+  }
+
   await prisma.weeklyReport.delete({ where: { id } });
   return NextResponse.json({ success: true });
 }
@@ -86,6 +102,13 @@ export async function POST(req: NextRequest) {
   const existing = await prisma.weeklyReport.findUnique({
     where: { brand_id_week_label: { brand_id: data.brand_id, week_label: data.week_label } },
   });
+
+  const targetYear = extractYearFromDate(data.week_start || existing?.week_start);
+  if (await isYearArchived(targetYear)) {
+    return NextResponse.json({
+      error: `Tahun ${targetYear} sudah diarsipkan (Read-Only). Buka kunci arsip di Pengaturan → Sistem jika perlu revisi.`,
+    }, { status: 423 });
+  }
 
   if (existing?.status === 'reviewed' && session.user.role === 'brand_manager') {
     return NextResponse.json({
@@ -195,6 +218,13 @@ export async function PATCH(req: NextRequest) {
 
   const existing = await prisma.weeklyReport.findUnique({ where: { id: data.id } });
   if (!existing) return NextResponse.json({ error: 'Tidak ditemukan' }, { status: 404 });
+
+  const patchYear = extractYearFromDate(existing.week_start);
+  if (await isYearArchived(patchYear)) {
+    return NextResponse.json({
+      error: `Tahun ${patchYear} sudah diarsipkan (Read-Only). Buka kunci arsip di Pengaturan → Sistem jika perlu revisi.`,
+    }, { status: 423 });
+  }
 
   if (session.user.role === 'brand_manager' && existing.brand_id !== session.user.brand_id) {
     return NextResponse.json({ error: 'Hanya laporan brand sendiri yang dapat diubah' }, { status: 403 });

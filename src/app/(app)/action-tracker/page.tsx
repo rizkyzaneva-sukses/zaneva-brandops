@@ -13,6 +13,9 @@ interface ActionRow {
   id: string;
   report_id: string;
   report_type?: 'weekly' | 'monthly';
+  report_year?: number;
+  is_carryover?: boolean;
+  is_archived_year?: boolean;
   brand_id: string;
   brand_name: string;
   week_label: string;
@@ -34,21 +37,27 @@ interface Summary {
   blocked: number;
   overdue: number;
   done: number;
+  carryover?: number;
 }
 
 export default function ActionTrackerPage() {
+  const currentYear = new Date().getFullYear();
   const [user, setUser] = useState<{ role: string; brand_id: string | null } | null>(null);
   const [brands, setBrands] = useState<Brand[]>([]);
+  const [filterYear, setFilterYear] = useState<string>(String(currentYear));
+  const [includeCarryover, setIncludeCarryover] = useState(true);
+  const [archivedYears, setArchivedYears] = useState<number[]>([]);
   const [filterBrand, setFilterBrand] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
   const [search, setSearch] = useState('');
   const [items, setItems] = useState<ActionRow[]>([]);
-  const [summary, setSummary] = useState<Summary>({ total: 0, open: 0, blocked: 0, overdue: 0, done: 0 });
+  const [summary, setSummary] = useState<Summary>({ total: 0, open: 0, blocked: 0, overdue: 0, done: 0, carryover: 0 });
   const [loading, setLoading] = useState(true);
   const [updatingKey, setUpdatingKey] = useState<string | null>(null);
   const [toast, setToast] = useState('');
 
   const isOwner = user && ['owner', 'admin'].includes(user.role);
+  const yearOptions = Array.from(new Set([currentYear + 1, currentYear, currentYear - 1, ...archivedYears])).sort((a, b) => b - a);
 
   function showToast(msg: string) {
     setToast(msg);
@@ -67,14 +76,21 @@ export default function ActionTrackerPage() {
     const params = new URLSearchParams();
     if (filterBrand) params.set('brand_id', filterBrand);
     if (filterStatus) params.set('status', filterStatus);
+    if (filterYear && filterYear !== 'all') {
+      params.set('year', filterYear);
+      params.set('include_carryover', includeCarryover ? '1' : '0');
+    }
     const res = await fetch(`/api/action-items?${params.toString()}`);
     if (res.ok) {
       const data = await res.json();
       setItems(data.items || []);
-      setSummary(data.summary || { total: 0, open: 0, blocked: 0, overdue: 0, done: 0 });
+      setSummary(data.summary || { total: 0, open: 0, blocked: 0, overdue: 0, done: 0, carryover: 0 });
+      if (Array.isArray(data.archived_years)) {
+        setArchivedYears(data.archived_years);
+      }
     }
     setLoading(false);
-  }, [filterBrand, filterStatus]);
+  }, [filterBrand, filterStatus, filterYear, includeCarryover]);
 
   useEffect(() => {
     loadActions();
@@ -142,7 +158,15 @@ export default function ActionTrackerPage() {
       </div>
 
       {/* Filters */}
-      <div style={{ display: 'flex', gap: 10, marginBottom: 20, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', gap: 10, marginBottom: 20, flexWrap: 'wrap', alignItems: 'center' }}>
+        <select className="input" style={{ width: 'auto' }} value={filterYear} onChange={(e) => setFilterYear(e.target.value)}>
+          {yearOptions.map((y) => (
+            <option key={y} value={String(y)}>
+              Tahun {y}{archivedYears.includes(y) ? ' (Arsip)' : ''}
+            </option>
+          ))}
+          <option value="all">Semua Tahun</option>
+        </select>
         {isOwner && brands.length > 0 && (
           <select className="input" style={{ width: 'auto' }} value={filterBrand} onChange={(e) => setFilterBrand(e.target.value)}>
             <option value="">Semua Brand</option>
@@ -159,11 +183,23 @@ export default function ActionTrackerPage() {
         </select>
         <input
           className="input"
-          style={{ width: 240 }}
+          style={{ width: 220 }}
           placeholder="Cari judul action / PIC..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
+        {filterYear !== 'all' && (
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-secondary)', cursor: 'pointer', padding: '6px 10px', borderRadius: 8, background: 'var(--bg-surface)', border: '1px solid var(--border)' }}>
+            <input
+              type="checkbox"
+              checked={includeCarryover}
+              onChange={(e) => setIncludeCarryover(e.target.checked)}
+            />
+            <span>
+              Tampilkan Carry-Over belum selesai ({summary.carryover || 0})
+            </span>
+          </label>
+        )}
       </div>
 
       {/* Table */}
@@ -198,6 +234,11 @@ export default function ActionTrackerPage() {
                           <span className="badge role-brand_manager" style={{ fontSize: 9 }}>
                             {it.report_type === 'monthly' ? 'MRM' : 'WRM'}
                           </span>
+                          {it.is_carryover && (
+                            <span className="badge status-at-risk" style={{ fontSize: 9 }}>
+                              ↩️ Carry-Over {it.report_year}
+                            </span>
+                          )}
                           {it.kpi_name && <span style={{ fontSize: 11, color: 'var(--gold)' }}>KPI: {it.kpi_name}</span>}
                         </div>
                         {it.notes && <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3 }}>{it.notes}</div>}

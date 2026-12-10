@@ -40,6 +40,10 @@ interface AnnualKpiRow {
   monthly_weights: number[];
   monthly_targets: number[];
   monthly_actuals: (number | null)[];
+  monthly_prev_actuals?: (number | null)[];
+  prev_ytd_actual?: number;
+  prev_annual_actual?: number;
+  yoy_ytd_pct?: number | null;
   ytd_target: number;
   ytd_actual: number;
   ytd_gap: number;
@@ -54,6 +58,8 @@ interface AnnualKpiRow {
 
 interface AnnualApiResponse {
   year: number;
+  prev_year?: number;
+  is_archived?: boolean;
   brand_id: string;
   brand_name: string;
   current_month_index: number;
@@ -68,6 +74,10 @@ interface AnnualApiResponse {
     gmv_annual_pct: number;
     gmv_projected: number;
     gmv_gap: number;
+    gmv_prev_ytd_actual?: number;
+    gmv_prev_annual_actual?: number;
+    gmv_yoy_pct?: number | null;
+    has_prev_year_data?: boolean;
     achieved_count: number;
     on_track_count: number;
     at_risk_count: number;
@@ -107,6 +117,7 @@ export default function AnnualTargetPage() {
   const [toast, setToast] = useState('');
 
   const isOwner = user && ['owner', 'admin'].includes(user.role);
+  const canEdit = Boolean(isOwner && !data?.is_archived);
 
   function showToast(msg: string) {
     setToast(msg);
@@ -314,11 +325,14 @@ export default function AnnualTargetPage() {
     }
   }
 
+  const prevYearLabel = data?.prev_year ?? selectedYear - 1;
   const activeChartKpi = data?.kpis.find((k) => k.kpi_item_id === chartKpiId) || data?.kpis[0] || null;
+  const hasPrevChartData = Boolean(activeChartKpi?.prev_annual_actual && activeChartKpi.prev_annual_actual > 0);
   const chartSeries = MONTH_LABELS.map((m, idx) => ({
     month: m,
     Target: activeChartKpi ? activeChartKpi.monthly_targets[idx] || 0 : 0,
     Aktual: activeChartKpi ? activeChartKpi.monthly_actuals[idx] ?? 0 : 0,
+    PrevAktual: activeChartKpi?.monthly_prev_actuals ? activeChartKpi.monthly_prev_actuals[idx] ?? 0 : 0,
   }));
 
   return (
@@ -371,6 +385,12 @@ export default function AnnualTargetPage() {
         </button>
       </div>
 
+      {data?.is_archived && (
+        <div style={{ marginBottom: 16, padding: '10px 14px', borderRadius: 10, background: 'rgba(215,175,124,0.12)', border: '1px solid rgba(215,175,124,0.35)', fontSize: 13, color: 'var(--gold)' }}>
+          📦 <strong>Tahun {selectedYear} Diarsipkan (Read-Only)</strong> — Data historis terkunci aman &amp; otomatis dipakai sebagai pembanding YoY di Tahun {selectedYear + 1}.
+        </div>
+      )}
+
       {loading ? (
         <div style={{ textAlign: 'center', padding: 60, color: 'var(--text-muted)' }}>Memuat data target tahunan...</div>
       ) : !data ? (
@@ -388,6 +408,7 @@ export default function AnnualTargetPage() {
               </div>
               <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
                 Tercapai {data.summary.gmv_annual_pct}% dari target 1 tahun
+                {data.summary.gmv_prev_annual_actual ? ` · Aktual ${prevYearLabel}: ${formatNum(data.summary.gmv_prev_annual_actual, 'currency')}` : ''}
               </div>
             </div>
 
@@ -398,8 +419,16 @@ export default function AnnualTargetPage() {
               <div style={{ fontSize: 22, fontWeight: 700, color: getProgressColor(data.summary.gmv_ytd_pct) }}>
                 {formatNum(data.summary.gmv_ytd_actual, 'currency')}
               </div>
-              <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
-                Target YTD: {formatNum(data.summary.gmv_ytd_target, 'currency')} ({data.summary.gmv_ytd_pct}%)
+              <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4, display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                <span>Target YTD: {formatNum(data.summary.gmv_ytd_target, 'currency')} ({data.summary.gmv_ytd_pct}%)</span>
+                {data.summary.gmv_yoy_pct !== null && data.summary.gmv_yoy_pct !== undefined && (
+                  <span
+                    className={`badge ${data.summary.gmv_yoy_pct >= 0 ? 'status-achieved' : 'status-behind'}`}
+                    style={{ fontSize: 10 }}
+                  >
+                    {data.summary.gmv_yoy_pct >= 0 ? '▲ +' : '▼ '}{data.summary.gmv_yoy_pct}% YoY vs {prevYearLabel}
+                  </span>
+                )}
               </div>
             </div>
 
@@ -451,8 +480,11 @@ export default function AnnualTargetPage() {
                   formatter={(value: number) => activeChartKpi ? formatNum(value, activeChartKpi.unit) : value}
                 />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
-                <Bar dataKey="Target" fill="#D7AF7C" fillOpacity={0.55} radius={[4, 4, 0, 0]} />
-                <Bar dataKey="Aktual" fill="#10B981" radius={[4, 4, 0, 0]} />
+                {hasPrevChartData && (
+                  <Bar dataKey="PrevAktual" name={`Aktual ${prevYearLabel}`} fill="#64748B" fillOpacity={0.55} radius={[4, 4, 0, 0]} />
+                )}
+                <Bar dataKey="Target" name={`Target ${selectedYear}`} fill="#D7AF7C" fillOpacity={0.65} radius={[4, 4, 0, 0]} />
+                <Bar dataKey="Aktual" name={`Aktual ${selectedYear}`} fill="#10B981" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -468,6 +500,7 @@ export default function AnnualTargetPage() {
                     <th>Target Setahun</th>
                     <th>Target YTD</th>
                     <th>Aktual YTD</th>
+                    <th>YoY vs {prevYearLabel}</th>
                     <th>Pencapaian YTD</th>
                     <th>Proyeksi Setahun</th>
                     <th>Status</th>
@@ -488,6 +521,30 @@ export default function AnnualTargetPage() {
                         <td style={{ fontWeight: 500 }}>{kpi.annual_target ? formatNum(kpi.annual_target, kpi.unit) : '—'}</td>
                         <td>{kpi.ytd_target ? formatNum(kpi.ytd_target, kpi.unit) : '—'}</td>
                         <td style={{ fontWeight: 600 }}>{formatNum(kpi.ytd_actual, kpi.unit)}</td>
+                        <td>
+                          {kpi.yoy_ytd_pct !== null && kpi.yoy_ytd_pct !== undefined ? (
+                            <div>
+                              <span
+                                style={{
+                                  fontWeight: 700,
+                                  fontSize: 12,
+                                  color: (kpi.higher_is_better ? kpi.yoy_ytd_pct >= 0 : kpi.yoy_ytd_pct <= 0) ? '#10B981' : '#EF4444',
+                                }}
+                              >
+                                {kpi.yoy_ytd_pct >= 0 ? '▲ +' : '▼ '}{kpi.yoy_ytd_pct}%
+                              </span>
+                              <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+                                {prevYearLabel}: {formatNum(kpi.prev_ytd_actual || 0, kpi.unit)}
+                              </div>
+                            </div>
+                          ) : kpi.prev_annual_actual ? (
+                            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                              {prevYearLabel}: {formatNum(kpi.prev_annual_actual, kpi.unit)}
+                            </span>
+                          ) : (
+                            <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>—</span>
+                          )}
+                        </td>
                         <td>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                             <div className="progress-bar" style={{ width: 70 }}>
@@ -515,9 +572,11 @@ export default function AnnualTargetPage() {
       ) : (
         /* SETUP TAB */
         <div>
-          {!isOwner && (
+          {!canEdit && (
             <div style={{ padding: '12px 16px', background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.3)', borderRadius: 10, marginBottom: 16, fontSize: 13, color: 'var(--amber)' }}>
-              Mode baca saja — hanya Owner/Admin yang dapat menyimpan perubahan Target Tahunan.
+              {data?.is_archived
+                ? `Mode Arsip — Tahun ${selectedYear} terkunci Read-Only. Buka kunci arsip di Pengaturan → Sistem jika perlu mengubah target.`
+                : 'Mode baca saja — hanya Owner/Admin yang dapat menyimpan perubahan Target Tahunan.'}
             </div>
           )}
 
@@ -536,7 +595,7 @@ export default function AnnualTargetPage() {
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
-                  disabled={!isOwner}
+                  disabled={!canEdit}
                   onClick={() => setCustomWeights(DEFAULT_MONTHLY_WEIGHTS.map((n) => String(n)))}
                 >
                   Rata 12 Bln
@@ -544,7 +603,7 @@ export default function AnnualTargetPage() {
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
-                  disabled={!isOwner}
+                  disabled={!canEdit}
                   onClick={() => setCustomWeights(['4', '4', '5', '5', '6', '6', '10', '11', '12', '12', '12', '13'])}
                 >
                   Contoh S1 30% / S2 70%
@@ -564,7 +623,7 @@ export default function AnnualTargetPage() {
                       className="input"
                       type="text"
                       inputMode="decimal"
-                      disabled={!isOwner}
+                      disabled={!canEdit}
                       value={customWeights[mIdx]}
                       onChange={(e) => handleCustomWeightChange(mIdx, e.target.value)}
                       style={{ padding: '5px 7px', fontSize: 13, fontVariantNumeric: 'tabular-nums' }}
@@ -583,24 +642,24 @@ export default function AnnualTargetPage() {
                 <span className={`badge ${Math.abs(totalCustomWeight - 100) < 0.05 ? 'status-achieved' : 'status-at-risk'}`}>
                   Total: {totalCustomWeight}%
                 </span>
-                {Math.abs(totalCustomWeight - 100) >= 0.05 && isOwner && (
+                {Math.abs(totalCustomWeight - 100) >= 0.05 && canEdit && (
                   <button type="button" className="btn btn-ghost btn-sm" onClick={normalizeWeightsTo100}>
                     ⚖️ Normalisasi ke 100%
                   </button>
                 )}
               </div>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={applyCustomWeightsToAllSum} disabled={!isOwner}>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={applyCustomWeightsToAllSum} disabled={!canEdit}>
                 ⚡ Terapkan % ke Semua KPI SUM
               </button>
             </div>
 
             <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center', padding: '12px 14px', background: 'var(--bg-surface)', borderRadius: 8, border: '1px solid var(--border)' }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
-                <input type="checkbox" checked={autoCascade} onChange={(e) => setAutoCascade(e.target.checked)} disabled={!isOwner} />
+                <input type="checkbox" checked={autoCascade} onChange={(e) => setAutoCascade(e.target.checked)} disabled={!canEdit} />
                 <span>Otomatis generate <b>Target Mingguan</b> (4 periode/bulan) saat simpan</span>
               </label>
               {autoCascade && (
-                <select className="input" style={{ width: 'auto', padding: '6px 10px', fontSize: 12 }} value={cascadeMode} onChange={(e) => setCascadeMode(e.target.value as 'remaining_months' | 'all_year')} disabled={!isOwner}>
+                <select className="input" style={{ width: 'auto', padding: '6px 10px', fontSize: 12 }} value={cascadeMode} onChange={(e) => setCascadeMode(e.target.value as 'remaining_months' | 'all_year')} disabled={!canEdit}>
                   <option value="remaining_months">Bulan berjalan s/d Des {selectedYear} (aman untuk data lama)</option>
                   <option value="all_year">Seluruh 48 periode (Jan–Des {selectedYear})</option>
                 </select>
@@ -635,7 +694,7 @@ export default function AnnualTargetPage() {
                         <FormattedNumberInput
                           className="input"
                           allowDecimal={kpi.unit === 'percent' || kpi.agg_mode === 'avg'}
-                          disabled={!isOwner}
+                          disabled={!canEdit}
                           placeholder={kpi.unit === 'currency' ? '2.400.000.000' : '0'}
                           value={draft?.annual_target || ''}
                           onValueChange={(canonical, num) => handleAnnualChange(kpi, canonical, num)}
@@ -661,7 +720,7 @@ export default function AnnualTargetPage() {
                               <FormattedNumberInput
                                 className="input"
                                 allowDecimal={kpi.unit === 'percent' || kpi.agg_mode === 'avg'}
-                                disabled={!isOwner}
+                                disabled={!canEdit}
                                 value={draft.monthly_targets[mIdx] || ''}
                                 onValueChange={(canonical) => handleMonthlyChange(kpi, mIdx, canonical)}
                                 style={{ padding: '6px 10px', fontSize: 12 }}
@@ -677,7 +736,7 @@ export default function AnnualTargetPage() {
             </div>
           </div>
 
-          {isOwner && (
+          {canEdit && (
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 12 }}>
               <button className="btn btn-primary" onClick={handleSaveAll} disabled={saving}>
                 {saving ? 'Menyimpan & Meng-cascade...' : autoCascade ? '💾 Simpan Target Tahunan & Generate Mingguan' : '💾 Simpan Target Tahunan'}
