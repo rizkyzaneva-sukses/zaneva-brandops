@@ -3,13 +3,13 @@
 import { useState, useEffect } from 'react';
 import { Download, Presentation } from 'lucide-react';
 import BulletPointsInput from '@/components/reports/BulletPointsInput';
+import FormattedNumberInput from '@/components/ui/FormattedNumberInput';
 import ReportDeckModal, { type LiveMeetingActionInput } from '@/components/reports/ReportDeckModal';
 import { exportMonthlyPptx } from '@/lib/exportPptx';
 import {
   getMonthOptions,
   getPeriodsForMonth,
   formatNum,
-  formatIdInput,
   parseNum,
   calcPct,
   calcEffectivePct,
@@ -415,17 +415,12 @@ export default function MonthlyReportPage() {
                             {entry.unit === 'currency' && (
                               <span style={{ fontSize: 13, color: 'var(--text-muted)', flexShrink: 0 }}>Rp</span>
                             )}
-                            <input
+                            <FormattedNumberInput
                               className="input"
-                              type="text"
-                              inputMode="decimal"
-                              value={formatIdInput(entry.actual_monthly)}
-                              style={{ width: '100%', minWidth: 0, fontVariantNumeric: 'tabular-nums' }}
-                              onChange={e => {
-                                const raw = e.target.value;
-                                if (raw !== '' && !/^[\d.,\s]*$/.test(raw)) return;
-                                updateActual(i, parseNum(raw));
-                              }}
+                              allowDecimal={entry.unit !== 'currency'}
+                              value={entry.actual_monthly}
+                              style={{ width: '100%', minWidth: 0 }}
+                              onValueChange={(_, num) => updateActual(i, num)}
                             />
                           </div>
                         </td>

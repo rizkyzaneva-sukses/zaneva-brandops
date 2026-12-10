@@ -3,7 +3,8 @@
 import { useState, useEffect, useCallback, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { getStandupQuestions, getDailyLogConfig, CONTENT_STATUS_OPTIONS, type StandupSection } from '@/lib/standupConfig';
-import { getCurrentWeek, formatCurrency, formatIdInput, parseNum, getBusinessDateISO, parseBusinessDate } from '@/lib/utils';
+import { getCurrentWeek, formatCurrency, getBusinessDateISO, parseBusinessDate } from '@/lib/utils';
+import FormattedNumberInput from '@/components/ui/FormattedNumberInput';
 import Link from 'next/link';
 
 interface User {
@@ -479,20 +480,14 @@ function StandupContent() {
                           {row.unit === 'currency' ? (
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                               <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Rp</span>
-                              <input
+                              <FormattedNumberInput
                                 className="input"
-                                type="text"
-                                inputMode="decimal"
+                                allowDecimal={false}
                                 placeholder={row.placeholder || '0'}
                                 disabled={isSubmitted && !isEditingSubmitted}
-                                value={formatIdInput(dailyLog[row.key] || '')}
-                                onChange={e => {
-                                  const raw = e.target.value;
-                                  if (raw !== '' && !/^[\d.,\s]*$/.test(raw)) return;
-                                  const stored = raw.trim() === '' ? '' : String(parseNum(raw));
-                                  setDailyLog(p => ({ ...p, [row.key]: stored }));
-                                }}
-                                style={{ minWidth: 120, fontVariantNumeric: 'tabular-nums' }}
+                                value={dailyLog[row.key] || ''}
+                                onValueChange={(canonical) => setDailyLog(p => ({ ...p, [row.key]: canonical }))}
+                                style={{ minWidth: 120 }}
                               />
                             </div>
                           ) : (

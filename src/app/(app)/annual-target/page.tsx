@@ -14,12 +14,12 @@ import {
 import {
   DEFAULT_MONTHLY_WEIGHTS,
   distributeAnnualToMonthly,
-  formatIdInput,
   formatNum,
   getKpiStatusClass,
   getProgressColor,
   parseNum,
 } from '@/lib/utils';
+import FormattedNumberInput from '@/components/ui/FormattedNumberInput';
 
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 
@@ -178,10 +178,7 @@ export default function AnnualTargetPage() {
   const s1Weight = Math.round(parsedCustomWeights.slice(0, 6).reduce((a, b) => a + b, 0) * 100) / 100;
   const s2Weight = Math.round(parsedCustomWeights.slice(6, 12).reduce((a, b) => a + b, 0) * 100) / 100;
 
-  function handleAnnualChange(kpi: AnnualKpiRow, raw: string) {
-    if (raw !== '' && !/^[\d.,\s]*$/.test(raw)) return;
-    const val = parseNum(raw);
-    const stored = raw.trim() === '' ? '' : String(val);
+  function handleAnnualChange(kpi: AnnualKpiRow, stored: string, val: number) {
     setDrafts((prev) => {
       const cur = prev[kpi.kpi_item_id];
       const weights = totalCustomWeight > 0 ? parsedCustomWeights : (cur?.monthly_weights || DEFAULT_MONTHLY_WEIGHTS);
@@ -242,10 +239,7 @@ export default function AnnualTargetPage() {
     showToast(`✅ Porsi custom (S1 ${s1Weight}% / S2 ${s2Weight}%) diterapkan ke semua KPI SUM`);
   }
 
-  function handleMonthlyChange(kpi: AnnualKpiRow, mIdx: number, raw: string) {
-    if (raw !== '' && !/^[\d.,\s]*$/.test(raw)) return;
-    const val = parseNum(raw);
-    const stored = raw.trim() === '' ? '' : String(val);
+  function handleMonthlyChange(kpi: AnnualKpiRow, mIdx: number, stored: string) {
     setDrafts((prev) => {
       const cur = prev[kpi.kpi_item_id];
       if (!cur) return prev;
@@ -638,15 +632,13 @@ export default function AnnualTargetPage() {
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         {kpi.unit === 'currency' && <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>Rp</span>}
-                        <input
+                        <FormattedNumberInput
                           className="input"
-                          type="text"
-                          inputMode="decimal"
+                          allowDecimal={kpi.unit === 'percent' || kpi.agg_mode === 'avg'}
                           disabled={!isOwner}
                           placeholder={kpi.unit === 'currency' ? '2.400.000.000' : '0'}
-                          value={formatIdInput(draft?.annual_target || '')}
-                          onChange={(e) => handleAnnualChange(kpi, e.target.value)}
-                          style={{ fontVariantNumeric: 'tabular-nums' }}
+                          value={draft?.annual_target || ''}
+                          onValueChange={(canonical, num) => handleAnnualChange(kpi, canonical, num)}
                         />
                       </div>
                       <button
@@ -666,14 +658,13 @@ export default function AnnualTargetPage() {
                               <label style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>
                                 {mLabel} {selectedYear} {kpi.agg_mode === 'sum' ? `(${draft.monthly_weights[mIdx]}%)` : ''}
                               </label>
-                              <input
+                              <FormattedNumberInput
                                 className="input"
-                                type="text"
-                                inputMode="decimal"
+                                allowDecimal={kpi.unit === 'percent' || kpi.agg_mode === 'avg'}
                                 disabled={!isOwner}
-                                value={formatIdInput(draft.monthly_targets[mIdx] || '')}
-                                onChange={(e) => handleMonthlyChange(kpi, mIdx, e.target.value)}
-                                style={{ padding: '6px 10px', fontSize: 12, fontVariantNumeric: 'tabular-nums' }}
+                                value={draft.monthly_targets[mIdx] || ''}
+                                onValueChange={(canonical) => handleMonthlyChange(kpi, mIdx, canonical)}
+                                style={{ padding: '6px 10px', fontSize: 12 }}
                               />
                             </div>
                           ))}

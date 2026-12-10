@@ -322,7 +322,12 @@ export function parseNum(val: unknown): number {
   if (typeof val === 'number') return isNaN(val) ? 0 : val;
   const raw = String(val).trim().replace(/\s/g, '');
   if (!raw) return 0;
-  // Plain JS number string (e.g. 7.4, 1109612) — keep as-is
+  // Indonesian thousand-grouped integer like "3.000", "12.500", "1.000.000" (not starting with 0.)
+  if (/^-?[1-9]\d{0,2}(\.\d{3})+$/.test(raw)) {
+    const n = parseFloat(raw.replace(/\./g, ''));
+    return isNaN(n) ? 0 : n;
+  }
+  // Plain JS number string (e.g. 7.4, 0.125, 1109612, 8.33) — keep as-is
   if (/^-?\d+(\.\d+)?$/.test(raw)) {
     const n = parseFloat(raw);
     return isNaN(n) ? 0 : n;
@@ -330,6 +335,13 @@ export function parseNum(val: unknown): number {
   // ID format: 1.000.000 or 7,4 or 1.000.000,5
   const n = parseFloat(raw.replace(/\./g, '').replace(',', '.'));
   return isNaN(n) ? 0 : n;
+}
+
+/** Format an integer digit string with Indonesian thousand dots (3000000 → 3.000.000). */
+export function formatIntThousands(digits: string): string {
+  const clean = digits.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+  if (!clean) return '';
+  return clean.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 }
 
 export function formatNum(val: unknown, unit: string): string {

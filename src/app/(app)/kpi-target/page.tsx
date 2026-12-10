@@ -2,7 +2,8 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { getCurrentWeek, getWeekOptions, formatNum, formatIdInput, parseNum, getBusinessDateISO } from '@/lib/utils';
+import { getCurrentWeek, getWeekOptions, formatNum, parseNum, getBusinessDateISO } from '@/lib/utils';
+import FormattedNumberInput from '@/components/ui/FormattedNumberInput';
 
 interface Brand { id: string; name: string; }
 interface KpiItem { id: string; name: string; unit: string; category: string; order_num: number; }
@@ -163,19 +164,13 @@ export default function KpiTargetPage() {
                 <td>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, maxWidth: 200 }}>
                     {config.kpi_item.unit === 'currency' && <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Rp</span>}
-                    <input
+                    <FormattedNumberInput
                       className="input"
-                      type="text"
-                      inputMode="decimal"
-                      value={formatIdInput(targets[config.kpi_item_id] || '')}
-                      onChange={e => {
-                        const raw = e.target.value;
-                        if (raw !== '' && !/^[\d.,\s]*$/.test(raw)) return;
-                        const stored = raw.trim() === '' ? '' : String(parseNum(raw));
-                        setTargets(p => ({ ...p, [config.kpi_item_id]: stored }));
-                      }}
+                      allowDecimal={config.kpi_item.unit !== 'currency'}
+                      value={targets[config.kpi_item_id] || ''}
+                      onValueChange={(canonical) => setTargets(p => ({ ...p, [config.kpi_item_id]: canonical }))}
                       placeholder="0"
-                      style={{ maxWidth: 170, fontVariantNumeric: 'tabular-nums' }}
+                      style={{ maxWidth: 170 }}
                     />
                   </div>
                 </td>

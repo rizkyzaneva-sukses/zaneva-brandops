@@ -3,12 +3,12 @@
 import { useState, useEffect } from 'react';
 import { Download, Presentation } from 'lucide-react';
 import BulletPointsInput from '@/components/reports/BulletPointsInput';
+import FormattedNumberInput from '@/components/ui/FormattedNumberInput';
 import ReportDeckModal, { type LiveMeetingActionInput } from '@/components/reports/ReportDeckModal';
 import { exportWeeklyPptx } from '@/lib/exportPptx';
 import {
   getWeekOptions,
   formatNum,
-  formatIdInput,
   parseNum,
   formatDateShort,
   calcPct,
@@ -630,19 +630,14 @@ export default function WeeklyReportPage() {
                           {kpi.unit === 'currency' && (
                             <span style={{ fontSize: 13, color: 'var(--text-muted)', flexShrink: 0 }}>Rp</span>
                           )}
-                          <input
+                          <FormattedNumberInput
                             className="input"
-                            type="text"
-                            inputMode="decimal"
-                            value={formatIdInput(kpi.actual)}
-                            style={{ width: '100%', minWidth: 0, fontVariantNumeric: 'tabular-nums' }}
+                            allowDecimal={kpi.unit !== 'currency'}
+                            value={kpi.actual}
+                            style={{ width: '100%', minWidth: 0 }}
                             readOnly={kpi.category === 'auto_sum'}
-                            onChange={e => {
+                            onValueChange={(stored, num) => {
                               if (kpi.category === 'auto_sum') return;
-                              const raw = e.target.value;
-                              if (raw !== '' && !/^[\d.,\s]*$/.test(raw)) return;
-                              const num = parseNum(raw);
-                              const stored = raw.trim() === '' ? '' : String(num);
                               const higher = kpi.higher_is_better !== false;
                               const targetVal = parseNum(kpi.target);
                               const newKpis = [...kpiData];
