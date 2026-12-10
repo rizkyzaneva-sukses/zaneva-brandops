@@ -19,7 +19,6 @@ import {
   getKpiStatusClass,
   getProgressColor,
   parseNum,
-  SEASONAL_WEIGHT_PRESETS,
 } from '@/lib/utils';
 
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
@@ -101,7 +100,7 @@ export default function AnnualTargetPage() {
   // Setup draft state
   const [drafts, setDrafts] = useState<Record<string, DraftItem>>({});
   const [expandedKpi, setExpandedKpi] = useState<string | null>(null);
-  const [presetKey, setPresetKey] = useState('fashion_id');
+  const [customWeights, setCustomWeights] = useState<string[]>(DEFAULT_MONTHLY_WEIGHTS.map((w) => String(w)));
   const [autoCascade, setAutoCascade] = useState(true);
   const [cascadeMode, setCascadeMode] = useState<'remaining_months' | 'all_year'>('remaining_months');
   const [saving, setSaving] = useState(false);
@@ -144,16 +143,26 @@ export default function AnnualTargetPage() {
         );
 
         const nextDrafts: Record<string, DraftItem> = {};
+        let loadedWeights: number[] | null = null;
         for (const k of json.kpis) {
+          const w = k.monthly_weights.length === 12 ? k.monthly_weights : [...DEFAULT_MONTHLY_WEIGHTS];
+          if (!loadedWeights && k.agg_mode === 'sum' && k.has_saved_annual) {
+            loadedWeights = w;
+          }
           nextDrafts[k.kpi_item_id] = {
             kpi_item_id: k.kpi_item_id,
             annual_target: k.annual_target ? String(k.annual_target) : '',
-            monthly_weights: k.monthly_weights.length === 12 ? k.monthly_weights : [...DEFAULT_MONTHLY_WEIGHTS],
+            monthly_weights: w,
             monthly_targets: k.monthly_targets.map((v) => (v ? String(v) : '')),
             notes: k.notes || '',
           };
         }
         setDrafts(nextDrafts);
+        if (loadedWeights) {
+          setCustomWeights(loadedWeights.map((n) => String(n)));
+        } else {
+          setCustomWeights(DEFAULT_MONTHLY_WEIGHTS.map((n) => String(n)));
+        }
       }
     } finally {
       setLoading(false);
@@ -164,23 +173,73 @@ export default function AnnualTargetPage() {
     loadAnnual();
   }, [loadAnnual]);
 
+  const parsedCustomWeights = customWeights.map((w) => Math.max(0, parseNum(w)));
+  const totalCustomWeight = Math.round(parsedCustomWeights.reduce((a, b) => a + b, 0) * 100) / 100;
+  const s1Weight = Math.round(parsedCustomWeights.slice(0, 6).reduce((a, b) => a + b, 0) * 100) / 100;
+  const s2Weight = Math.round(parsedCustomWeights.slice(6, 12).reduce((a, b) => a + b, 0) * 100) / 100;
+
   function handleAnnualChange(kpi: AnnualKpiRow, raw: string) {
     if (raw !== '' && !/^[\d.,\s]*$/.test(raw)) return;
     const val = parseNum(raw);
     const stored = raw.trim() === '' ? '' : String(val);
     setDrafts((prev) => {
       const cur = prev[kpi.kpi_item_id];
-      const weights = cur?.monthly_weights || DEFAULT_MONTHLY_WEIGHTS;
+      const weights = totalCustomWeight > 0 ? parsedCustomWeights : (cur?.monthly_weights || DEFAULT_MONTHLY_WEIGHTS);
       const monthly = distributeAnnualToMonthly(val, weights, kpi.agg_mode);
       return {
         ...prev,
         [kpi.kpi_item_id]: {
           ...(cur || { kpi_item_id: kpi.kpi_item_id, monthly_weights: weights, notes: '' }),
           annual_target: stored,
+          monthly_weights: [...weights],
           monthly_targets: monthly.map((m) => (m ? String(m) : '')),
         },
       };
     });
+  }
+
+  function handleCustomWeightChange(mIdx: number, raw: string) {
+    if (raw !== '' && !/^[\d.,]*$/.test(raw)) return;
+    setCustomWeights((prev) => prev.map((v, i) => (i === mIdx ? raw : v)));
+  }
+
+  function normalizeWeightsTo100() {
+    const sum = parsedCustomWeights.reduce((a, b) => a + b, 0);
+    if (sum <= 0) {
+      setCustomWeights(DEFAULT_MONTHLY_WEIGHTS.map((n) => String(n)));
+      return;
+    }
+    const scaled = parsedCustomWeights.map((w) => Math.round((w / sum) * 10000) / 100);
+    const diff = Math.round((100 - scaled.reduce((a, b) => a + b, 0)) * 100) / 100;
+    scaled[11] = Math.max(0, Math.round((scaled[11] + diff) * 100) / 100);
+    setCustomWeights(scaled.map((n) => String(n)));
+    showToast('✅ Bobot dinormalisasi tepat menjadi 100%');
+  }
+
+  function applyCustomWeightsToAllSum() {
+    if (!data) return;
+    if (totalCustomWeight <= 0) {
+      showToast('❌ Isi bobot % bulan terlebih dahulu');
+      return;
+    }
+    const weightsToApply = [...parsedCustomWeights];
+    setDrafts((prev) => {
+      const next = { ...prev };
+      for (const kpi of data.kpis) {
+        if (kpi.agg_mode !== 'sum') continue;
+        const cur = next[kpi.kpi_item_id];
+        if (!cur) continue;
+        const annualVal = parseNum(cur.annual_target);
+        const monthly = distributeAnnualToMonthly(annualVal, weightsToApply, 'sum');
+        next[kpi.kpi_item_id] = {
+          ...cur,
+          monthly_weights: [...weightsToApply],
+          monthly_targets: monthly.map((m) => (m ? String(m) : '')),
+        };
+      }
+      return next;
+    });
+    showToast(`✅ Porsi custom (S1 ${s1Weight}% / S2 ${s2Weight}%) diterapkan ke semua KPI SUM`);
   }
 
   function handleMonthlyChange(kpi: AnnualKpiRow, mIdx: number, raw: string) {
@@ -209,28 +268,6 @@ export default function AnnualTargetPage() {
         },
       };
     });
-  }
-
-  function applyPresetToAllSum() {
-    const preset = SEASONAL_WEIGHT_PRESETS[presetKey];
-    if (!preset || !data) return;
-    setDrafts((prev) => {
-      const next = { ...prev };
-      for (const kpi of data.kpis) {
-        if (kpi.agg_mode !== 'sum') continue;
-        const cur = next[kpi.kpi_item_id];
-        if (!cur) continue;
-        const annualVal = parseNum(cur.annual_target);
-        const monthly = distributeAnnualToMonthly(annualVal, preset.weights, 'sum');
-        next[kpi.kpi_item_id] = {
-          ...cur,
-          monthly_weights: [...preset.weights],
-          monthly_targets: monthly.map((m) => (m ? String(m) : '')),
-        };
-      }
-      return next;
-    });
-    showToast(`✅ Bobot "${preset.label}" diterapkan ke semua KPI SUM`);
   }
 
   async function handleSaveAll() {
@@ -490,19 +527,76 @@ export default function AnnualTargetPage() {
             </div>
           )}
 
-          {/* Preset & Cascade Bar */}
+          {/* Custom Monthly % Weights & Cascade Bar */}
           <div className="card" style={{ marginBottom: 20 }}>
-            <h3 style={{ fontSize: 13, fontWeight: 700, color: 'var(--gold)', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: 14 }}>
-              Step 1: Bobot Musiman &amp; Auto-Cascade ke Target Mingguan
-            </h3>
-            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 }}>
-              <select className="input" style={{ width: 'auto', minWidth: 280 }} value={presetKey} onChange={(e) => setPresetKey(e.target.value)} disabled={!isOwner}>
-                {Object.entries(SEASONAL_WEIGHT_PRESETS).map(([k, v]) => (
-                  <option key={k} value={k}>{v.label}</option>
-                ))}
-              </select>
-              <button className="btn btn-secondary btn-sm" onClick={applyPresetToAllSum} disabled={!isOwner}>
-                ⚡ Terapkan Bobot ke Semua KPI SUM
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+              <div>
+                <h3 style={{ fontSize: 13, fontWeight: 700, color: 'var(--gold)', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: 4 }}>
+                  Step 1: Atur Porsi % per Bulan &amp; Auto-Cascade
+                </h3>
+                <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  Atur sendiri persentase pembagian target bulanan (Jan–Des) sesuai pola historis brand Anda (misal Semester 2 jauh lebih besar dari Semester 1).
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={!isOwner}
+                  onClick={() => setCustomWeights(DEFAULT_MONTHLY_WEIGHTS.map((n) => String(n)))}
+                >
+                  Rata 12 Bln
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={!isOwner}
+                  onClick={() => setCustomWeights(['4', '4', '5', '5', '6', '6', '10', '11', '12', '12', '12', '13'])}
+                >
+                  Contoh S1 30% / S2 70%
+                </button>
+              </div>
+            </div>
+
+            {/* 12-Month Editable % Grid */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(92px, 1fr))', gap: 8, marginBottom: 14 }}>
+              {MONTH_LABELS.map((mLabel, mIdx) => (
+                <div key={mLabel} style={{ padding: '8px 10px', background: 'var(--bg-surface)', borderRadius: 8, border: '1px solid var(--border)' }}>
+                  <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: mIdx >= 6 ? 'var(--gold)' : 'var(--text-muted)', marginBottom: 4 }}>
+                    {mLabel} {mIdx >= 6 ? '(S2)' : '(S1)'}
+                  </label>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <input
+                      className="input"
+                      type="text"
+                      inputMode="decimal"
+                      disabled={!isOwner}
+                      value={customWeights[mIdx]}
+                      onChange={(e) => handleCustomWeightChange(mIdx, e.target.value)}
+                      style={{ padding: '5px 7px', fontSize: 13, fontVariantNumeric: 'tabular-nums' }}
+                    />
+                    <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>%</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Live Totals + Apply Action */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <span className="badge role-admin_marketplace">Semester 1: {s1Weight}%</span>
+                <span className="badge role-owner">Semester 2: {s2Weight}%</span>
+                <span className={`badge ${Math.abs(totalCustomWeight - 100) < 0.05 ? 'status-achieved' : 'status-at-risk'}`}>
+                  Total: {totalCustomWeight}%
+                </span>
+                {Math.abs(totalCustomWeight - 100) >= 0.05 && isOwner && (
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={normalizeWeightsTo100}>
+                    ⚖️ Normalisasi ke 100%
+                  </button>
+                )}
+              </div>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={applyCustomWeightsToAllSum} disabled={!isOwner}>
+                ⚡ Terapkan % ke Semua KPI SUM
               </button>
             </div>
 
