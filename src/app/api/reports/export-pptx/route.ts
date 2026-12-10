@@ -395,9 +395,9 @@ function buildMonthlyDeck(report: MonthlyDeckReport) {
 
   // Slide 3
   const s3 = pptx.addSlide();
-  addSlideHeader(s3, { kicker: 'Refleksi Bulanan', title: 'Keberhasilan & Pelajaran Bulan Ini', brand: report.brand_name, period: report.month_label, pageNum: 3, totalPages });
+  addSlideHeader(s3, { kicker: 'Refleksi Bulanan', title: 'Keberhasilan & Kendala Bulan Ini', brand: report.brand_name, period: report.month_label, pageNum: 3, totalPages });
   drawPanel(s3, 0.6, 1.32, 5.9, 5.4, 'Keberhasilan Terbesar Bulan Ini', report.keberhasilan || '', C.green);
-  drawPanel(s3, 6.83, 1.32, 5.9, 5.4, 'Kegagalan & Pelajaran', report.kegagalan || '', C.red);
+  drawPanel(s3, 6.83, 1.32, 5.9, 5.4, 'Kendala & Pelajaran Bulan Ini', report.kegagalan || '', C.red);
 
   // Slide 4
   const s4 = pptx.addSlide();

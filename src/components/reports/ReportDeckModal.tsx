@@ -950,13 +950,13 @@ function buildMonthlySlides(
     },
     {
       id: 'reflection',
-      label: 'Keberhasilan & Pelajaran',
+      label: 'Keberhasilan & Kendala',
       kicker: 'Refleksi Bulanan',
-      title: 'Keberhasilan & Kegagalan Bulan Ini',
+      title: 'Keberhasilan & Kendala Bulan Ini',
       render: () => (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5 h-full min-h-[340px]">
           <NarrativeCard title="Keberhasilan Terbesar Bulan Ini" accent="#34D399" body={report.keberhasilan} />
-          <NarrativeCard title="Kegagalan & Pelajaran" accent="#F87171" body={report.kegagalan} />
+          <NarrativeCard title="Kendala & Pelajaran Bulan Ini" accent="#F87171" body={report.kegagalan} />
         </div>
       ),
     },

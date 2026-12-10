@@ -452,7 +452,7 @@ export default function MonthlyReportPage() {
           <div style={{ display: 'grid', gap: 18 }}>
             {[
               { key: 'keberhasilan', label: '🏆 Keberhasilan Terbesar Bulan Ini', defaultStyle: 'bullet' as const },
-              { key: 'kegagalan', label: '⚠️ Kegagalan & Pelajaran', defaultStyle: 'bullet' as const },
+              { key: 'kegagalan', label: '⚠️ Kendala & Pelajaran Bulan Ini', defaultStyle: 'bullet' as const },
               { key: 'insight_kompetitor', label: '🔭 Insight Kompetitor', defaultStyle: 'bullet' as const },
               { key: 'rencana_strategis', label: '🎯 Rencana Strategis Bulan Depan', defaultStyle: 'numbered' as const },
             ].map(field => (
