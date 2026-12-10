@@ -9,6 +9,7 @@ import {
   formatNum,
   getKpiStatus,
   normalizeActionItems,
+  parseNarrativePoints,
   parseNum,
 } from '@/lib/utils';
 import type { MonthlyDeckReport, WeeklyDeckReport } from '@/lib/exportPptx';
@@ -104,7 +105,7 @@ function drawPanel(slide: any, x: number, y: number, w: number, h: number, title
   slide.addShape('rect', { x, y, w, h: 0.07, fill: { color: accent } });
   slide.addText(title.toUpperCase(), {
     x: x + 0.25,
-    y: y + 0.24,
+    y: y + 0.22,
     w: w - 0.5,
     h: 0.32,
     fontFace: 'Calibri',
@@ -113,16 +114,42 @@ function drawPanel(slide: any, x: number, y: number, w: number, h: number, title
     color: accent,
     charSpacing: 1,
   });
-  slide.addText(body.trim() || 'Belum diisi.', {
+
+  const parsed = parseNarrativePoints(body);
+  if (parsed.items.length === 0) {
+    slide.addText('Belum diisi.', {
+      x: x + 0.25,
+      y: y + 0.65,
+      w: w - 0.5,
+      h: h - 0.85,
+      fontFace: 'Calibri',
+      fontSize: 12.5,
+      italic: true,
+      color: C.muted,
+      valign: 'top',
+    });
+    return;
+  }
+
+  const bulletOpt = parsed.style === 'numbered' ? { type: 'number' as const } : true;
+  const textItems = parsed.items.map((pt) => ({
+    text: pt,
+    options: {
+      bullet: bulletOpt,
+      paraSpaceAfter: 6,
+      breakLine: true,
+    },
+  }));
+
+  slide.addText(textItems, {
     x: x + 0.25,
-    y: y + 0.68,
+    y: y + 0.62,
     w: w - 0.5,
-    h: h - 0.9,
+    h: h - 0.82,
     fontFace: 'Calibri',
-    fontSize: 13,
-    color: body.trim() ? C.ink : C.muted,
+    fontSize: parsed.items.length > 6 ? 11.5 : 13,
+    color: C.ink,
     valign: 'top',
-    breakLine: true,
   });
 }
 
@@ -250,6 +277,7 @@ function buildWeeklyDeck(report: WeeklyDeckReport) {
       [
         { text: '#', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
         { text: 'Action Item', options: { bold: true, color: C.gold, fill: { color: C.subtle } } },
+        { text: 'Sumber', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
         { text: 'PIC', options: { bold: true, color: C.gold, fill: { color: C.subtle } } },
         { text: 'Deadline', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
         { text: 'Status', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
@@ -258,15 +286,17 @@ function buildWeeklyDeck(report: WeeklyDeckReport) {
     actions.slice(0, 10).forEach((a, i) => {
       const rowBg = i % 2 === 0 ? C.card : C.bg;
       const stColor = a.status === 'done' ? C.green : a.status === 'blocked' ? C.red : C.amber;
+      const isMeeting = a.source === 'meeting_decision';
       actRows.push([
         { text: String(i + 1), options: { color: C.muted, fill: { color: rowBg }, align: 'center' } },
         { text: a.title || '—', options: { color: C.ink, bold: true, fill: { color: rowBg } } },
-        { text: a.owner || '—', options: { color: C.gold, bold: true, fill: { color: rowBg } } },
+        { text: isMeeting ? 'Keputusan Meeting' : 'Usulan Tim', options: { color: isMeeting ? C.gold : C.blue, bold: true, fill: { color: rowBg }, align: 'center' } },
+        { text: a.owner || '—', options: { color: C.ink, bold: true, fill: { color: rowBg } } },
         { text: a.due_date || '—', options: { color: C.muted, fill: { color: rowBg }, align: 'center' } },
         { text: a.status.toUpperCase(), options: { color: stColor, bold: true, fill: { color: rowBg }, align: 'center' } },
       ]);
     });
-    s5.addTable(actRows, { x: 0.6, y: 1.32, w: 12.13, fontFace: 'Calibri', fontSize: 11.5, border: { pt: 0.5, color: C.border }, colW: [0.6, 6.23, 2.1, 1.7, 1.5], margin: [0.09, 0.1, 0.09, 0.1], valign: 'middle' });
+    s5.addTable(actRows, { x: 0.6, y: 1.32, w: 12.13, fontFace: 'Calibri', fontSize: 10.5, border: { pt: 0.5, color: C.border }, colW: [0.55, 5.18, 1.85, 1.75, 1.5, 1.3], margin: [0.08, 0.09, 0.08, 0.09], valign: 'middle' });
   }
 
   return pptx;
@@ -285,7 +315,8 @@ function buildMonthlyDeck(report: MonthlyDeckReport) {
   const onTrackCount = scorecard.filter((e) => e.score >= 70 && e.score < 100).length;
   const behindCount = scorecard.filter((e) => e.score < 70).length;
   const gmvRow = scorecard.find((e) => /^total\s*gmv/i.test(e.kpi_name)) || scorecard.find((e) => e.unit === 'currency') || scorecard[0];
-  const totalPages = 4;
+  const monthlyActions = normalizeActionItems(report.action_items);
+  const totalPages = 5;
 
   // Slide 1
   const s1 = pptx.addSlide();
@@ -373,6 +404,39 @@ function buildMonthlyDeck(report: MonthlyDeckReport) {
   addSlideHeader(s4, { kicker: 'Strategi Bulan Depan', title: 'Insight Kompetitor & Rencana Strategis', brand: report.brand_name, period: report.month_label, pageNum: 4, totalPages });
   drawPanel(s4, 0.6, 1.32, 5.9, 5.4, 'Insight Kompetitor', report.insight_kompetitor || '', C.blue);
   drawPanel(s4, 6.83, 1.32, 5.9, 5.4, 'Rencana Strategis Bulan Depan', report.rencana_strategis || '', C.gold);
+
+  // Slide 5: Monthly Action Items (Usulan Tim & Keputusan Meeting)
+  const s5 = pptx.addSlide();
+  addSlideHeader(s5, { kicker: 'Komitmen Bulanan', title: 'Action Plan — Usulan Tim & Keputusan Meeting', brand: report.brand_name, period: report.month_label, pageNum: 5, totalPages });
+  if (monthlyActions.length === 0) {
+    s5.addShape('roundRect', { x: 0.6, y: 1.5, w: 12.13, h: 2.2, fill: { color: C.card }, line: { color: C.border, pt: 1 }, rectRadius: 0.1 });
+    s5.addText('Belum ada Action Item bulanan yang dicatat pada Monthly Report ini.', { x: 1, y: 2.3, w: 11.3, h: 0.5, fontFace: 'Calibri', fontSize: 14, color: C.muted, align: 'center' });
+  } else {
+    const actRows: any[] = [
+      [
+        { text: '#', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
+        { text: 'Action Item', options: { bold: true, color: C.gold, fill: { color: C.subtle } } },
+        { text: 'Sumber', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
+        { text: 'PIC', options: { bold: true, color: C.gold, fill: { color: C.subtle } } },
+        { text: 'Deadline', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
+        { text: 'Status', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
+      ],
+    ];
+    monthlyActions.slice(0, 10).forEach((a, i) => {
+      const rowBg = i % 2 === 0 ? C.card : C.bg;
+      const stColor = a.status === 'done' ? C.green : a.status === 'blocked' ? C.red : C.amber;
+      const isMeeting = a.source === 'meeting_decision';
+      actRows.push([
+        { text: String(i + 1), options: { color: C.muted, fill: { color: rowBg }, align: 'center' } },
+        { text: a.title || '—', options: { color: C.ink, bold: true, fill: { color: rowBg } } },
+        { text: isMeeting ? 'Keputusan Meeting' : 'Usulan Tim', options: { color: isMeeting ? C.gold : C.blue, bold: true, fill: { color: rowBg }, align: 'center' } },
+        { text: a.owner || '—', options: { color: C.ink, bold: true, fill: { color: rowBg } } },
+        { text: a.due_date || '—', options: { color: C.muted, fill: { color: rowBg }, align: 'center' } },
+        { text: a.status.toUpperCase(), options: { color: stColor, bold: true, fill: { color: rowBg }, align: 'center' } },
+      ]);
+    });
+    s5.addTable(actRows, { x: 0.6, y: 1.32, w: 12.13, fontFace: 'Calibri', fontSize: 10.5, border: { pt: 0.5, color: C.border }, colW: [0.55, 5.18, 1.85, 1.75, 1.5, 1.3], margin: [0.08, 0.09, 0.08, 0.09], valign: 'middle' });
+  }
 
   return pptx;
 }

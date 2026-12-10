@@ -4,7 +4,7 @@ import { cookies } from 'next/headers';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { sessionOptions, SessionData } from '@/lib/session';
-import { calcEffectivePct, normalizeActionItems, parseNum } from '@/lib/utils';
+import { calcEffectivePct, createActionItem, normalizeActionItems, parseNum, type ActionItemStatus } from '@/lib/utils';
 
 const FINAL_STATUSES = ['submitted', 'reviewed'] as const;
 
@@ -183,10 +183,10 @@ export async function POST(req: NextRequest) {
   return NextResponse.json(report);
 }
 
-/** Owner/admin mark weekly report as reviewed or needs_revision with optional notes */
+/** Owner/admin mark weekly report as reviewed/needs_revision, or add/update meeting action items live */
 export async function PATCH(req: NextRequest) {
   const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
-  if (!session.user || !['owner', 'admin'].includes(session.user.role)) {
+  if (!session.user || !['owner', 'admin', 'brand_manager'].includes(session.user.role)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -195,6 +195,50 @@ export async function PATCH(req: NextRequest) {
 
   const existing = await prisma.weeklyReport.findUnique({ where: { id: data.id } });
   if (!existing) return NextResponse.json({ error: 'Tidak ditemukan' }, { status: 404 });
+
+  if (session.user.role === 'brand_manager' && existing.brand_id !== session.user.brand_id) {
+    return NextResponse.json({ error: 'Hanya laporan brand sendiri yang dapat diubah' }, { status: 403 });
+  }
+
+  // Live add meeting action item directly from presentation deck
+  if (data.add_action_item) {
+    const raw = data.add_action_item as { title?: string; owner?: string; due_date?: string; kpi_name?: string; source?: string };
+    const title = String(raw.title || '').trim();
+    if (!title) return NextResponse.json({ error: 'Judul action wajib diisi' }, { status: 400 });
+
+    const currentItems = normalizeActionItems(existing.action_items);
+    const newItem = createActionItem({
+      title,
+      owner: String(raw.owner || '').trim(),
+      due_date: String(raw.due_date || '').trim(),
+      kpi_name: String(raw.kpi_name || '').trim(),
+      status: 'open',
+      source: raw.source === 'team_proposal' ? 'team_proposal' : 'meeting_decision',
+    });
+    const updated = await prisma.weeklyReport.update({
+      where: { id: existing.id },
+      data: { action_items: [...currentItems, newItem] as unknown as Prisma.InputJsonValue },
+    });
+    return NextResponse.json(updated);
+  }
+
+  // Live toggle action status directly from presentation deck
+  if (data.update_action_status) {
+    const { action_id, status } = data.update_action_status as { action_id?: string; status?: ActionItemStatus };
+    const nextSt: ActionItemStatus = status === 'done' || status === 'blocked' ? status : 'open';
+    const currentItems = normalizeActionItems(existing.action_items);
+    const updatedItems = currentItems.map((it) => (it.id === action_id ? { ...it, status: nextSt } : it));
+    const updated = await prisma.weeklyReport.update({
+      where: { id: existing.id },
+      data: { action_items: updatedItems as unknown as Prisma.InputJsonValue },
+    });
+    return NextResponse.json(updated);
+  }
+
+  // Owner/admin formal review flow
+  if (!['owner', 'admin'].includes(session.user.role)) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  }
   if (existing.status === 'draft') {
     return NextResponse.json({ error: 'Hanya report submitted/needs_revision yang bisa di-review' }, { status: 400 });
   }

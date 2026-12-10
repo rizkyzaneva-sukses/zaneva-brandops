@@ -4,7 +4,12 @@ import { cookies } from 'next/headers';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { sessionOptions, SessionData } from '@/lib/session';
-import { getBusinessDateISO, normalizeActionItems, type ActionItemStatus } from '@/lib/utils';
+import {
+  getBusinessDateISO,
+  normalizeActionItems,
+  type ActionItemSource,
+  type ActionItemStatus,
+} from '@/lib/utils';
 
 export async function GET(req: NextRequest) {
   const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
@@ -24,16 +29,16 @@ export async function GET(req: NextRequest) {
     where.brand_id = session.user.brand_id;
   }
 
-  const reports = await prisma.weeklyReport.findMany({
-    where,
-    orderBy: { week_start: 'desc' },
-    take: 150,
-  });
+  const [weeklyReports, monthlyReports] = await Promise.all([
+    prisma.weeklyReport.findMany({ where, orderBy: { week_start: 'desc' }, take: 150 }),
+    prisma.monthlyReport.findMany({ where, orderBy: { month_year: 'desc' }, take: 60 }),
+  ]);
 
   const today = getBusinessDateISO();
   const items: {
     id: string;
     report_id: string;
+    report_type: 'weekly' | 'monthly';
     brand_id: string;
     brand_name: string;
     week_label: string;
@@ -43,12 +48,13 @@ export async function GET(req: NextRequest) {
     owner: string;
     due_date: string;
     status: ActionItemStatus;
+    source: ActionItemSource;
     kpi_name: string;
     notes: string;
     is_overdue: boolean;
   }[] = [];
 
-  for (const r of reports) {
+  for (const r of weeklyReports) {
     const normalized = normalizeActionItems(r.action_items);
     for (const a of normalized) {
       if (!a.title.trim()) continue;
@@ -57,6 +63,7 @@ export async function GET(req: NextRequest) {
       items.push({
         id: a.id,
         report_id: r.id,
+        report_type: 'weekly',
         brand_id: r.brand_id,
         brand_name: r.brand_name,
         week_label: r.week_label,
@@ -66,6 +73,7 @@ export async function GET(req: NextRequest) {
         owner: a.owner,
         due_date: a.due_date,
         status: a.status,
+        source: a.source === 'meeting_decision' ? 'meeting_decision' : 'team_proposal',
         kpi_name: a.kpi_name || '',
         notes: a.notes || '',
         is_overdue: isOverdue,
@@ -73,7 +81,33 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  // Sort: blocked/overdue open first, then open, then done
+  for (const r of monthlyReports) {
+    const normalized = normalizeActionItems(r.action_items);
+    for (const a of normalized) {
+      if (!a.title.trim()) continue;
+      if (statusFilter && a.status !== statusFilter) continue;
+      const isOverdue = a.status !== 'done' && Boolean(a.due_date) && a.due_date < today;
+      items.push({
+        id: a.id,
+        report_id: r.id,
+        report_type: 'monthly',
+        brand_id: r.brand_id,
+        brand_name: r.brand_name,
+        week_label: r.month_label,
+        week_start: `${r.month_year}-01`,
+        report_status: r.status,
+        title: a.title,
+        owner: a.owner,
+        due_date: a.due_date,
+        status: a.status,
+        source: a.source === 'meeting_decision' ? 'meeting_decision' : 'team_proposal',
+        kpi_name: a.kpi_name || '',
+        notes: a.notes || '',
+        is_overdue: isOverdue,
+      });
+    }
+  }
+
   const rank = (x: (typeof items)[number]) => {
     if (x.status === 'blocked') return 0;
     if (x.status === 'open' && x.is_overdue) return 1;
@@ -108,12 +142,34 @@ export async function PATCH(req: NextRequest) {
 
   const body = await req.json();
   const report_id = String(body.report_id || '');
+  const report_type = body.report_type === 'monthly' ? 'monthly' : 'weekly';
   const action_id = String(body.action_id || '');
   const nextStatus: ActionItemStatus = body.status === 'done' || body.status === 'blocked' ? body.status : 'open';
   const notes = typeof body.notes === 'string' ? body.notes : undefined;
 
   if (!report_id || !action_id) {
     return NextResponse.json({ error: 'report_id dan action_id wajib' }, { status: 400 });
+  }
+
+  if (report_type === 'monthly') {
+    const report = await prisma.monthlyReport.findUnique({ where: { id: report_id } });
+    if (!report) return NextResponse.json({ error: 'Monthly Report tidak ditemukan' }, { status: 404 });
+    if (session.user.role === 'brand_manager' && report.brand_id !== session.user.brand_id) {
+      return NextResponse.json({ error: 'Hanya action brand sendiri yang dapat diubah' }, { status: 403 });
+    }
+    const currentItems = normalizeActionItems(report.action_items);
+    let found = false;
+    const updatedItems = currentItems.map((item) => {
+      if (item.id !== action_id) return item;
+      found = true;
+      return { ...item, status: nextStatus, ...(notes !== undefined ? { notes } : {}) };
+    });
+    if (!found) return NextResponse.json({ error: 'Action item tidak ditemukan' }, { status: 404 });
+    await prisma.monthlyReport.update({
+      where: { id: report.id },
+      data: { action_items: updatedItems as unknown as Prisma.InputJsonValue },
+    });
+    return NextResponse.json({ ok: true });
   }
 
   const report = await prisma.weeklyReport.findUnique({ where: { id: report_id } });

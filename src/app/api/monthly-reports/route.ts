@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getIronSession } from 'iron-session';
 import { cookies } from 'next/headers';
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { sessionOptions, SessionData } from '@/lib/session';
+import { createActionItem, normalizeActionItems, type ActionItemStatus } from '@/lib/utils';
 
 export async function GET(req: NextRequest) {
   const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
@@ -45,6 +47,9 @@ export async function POST(req: NextRequest) {
 
   const status = data.status || 'draft';
   const scorecard = Array.isArray(data.scorecard) ? data.scorecard : [];
+  const actionItems = normalizeActionItems(data.action_items);
+  const actionItemsJson = actionItems as unknown as Prisma.InputJsonValue;
+
   if (status === 'submitted' && scorecard.length === 0) {
     return NextResponse.json({ error: 'Submit gagal: aggregate scorecard dulu sebelum submit' }, { status: 400 });
   }
@@ -57,6 +62,7 @@ export async function POST(req: NextRequest) {
       kegagalan: data.kegagalan,
       insight_kompetitor: data.insight_kompetitor,
       rencana_strategis: data.rencana_strategis,
+      action_items: actionItemsJson,
       status,
       submitted_by: session.user.full_name,
       submitted_by_role: session.user.role,
@@ -74,6 +80,7 @@ export async function POST(req: NextRequest) {
       kegagalan: data.kegagalan,
       insight_kompetitor: data.insight_kompetitor,
       rencana_strategis: data.rencana_strategis,
+      action_items: actionItemsJson,
       status,
     },
   });
@@ -83,7 +90,7 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
-  if (!session.user || !['owner', 'admin'].includes(session.user.role)) {
+  if (!session.user || !['owner', 'admin', 'brand_manager'].includes(session.user.role)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -92,6 +99,49 @@ export async function PATCH(req: NextRequest) {
 
   const existing = await prisma.monthlyReport.findUnique({ where: { id: data.id } });
   if (!existing) return NextResponse.json({ error: 'Tidak ditemukan' }, { status: 404 });
+
+  if (session.user.role === 'brand_manager' && existing.brand_id !== session.user.brand_id) {
+    return NextResponse.json({ error: 'Hanya laporan brand sendiri yang dapat diubah' }, { status: 403 });
+  }
+
+  // Live add meeting action item directly from MRM presentation deck
+  if (data.add_action_item) {
+    const raw = data.add_action_item as { title?: string; owner?: string; due_date?: string; kpi_name?: string; source?: string };
+    const title = String(raw.title || '').trim();
+    if (!title) return NextResponse.json({ error: 'Judul action wajib diisi' }, { status: 400 });
+
+    const currentItems = normalizeActionItems(existing.action_items);
+    const newItem = createActionItem({
+      title,
+      owner: String(raw.owner || '').trim(),
+      due_date: String(raw.due_date || '').trim(),
+      kpi_name: String(raw.kpi_name || '').trim(),
+      status: 'open',
+      source: raw.source === 'team_proposal' ? 'team_proposal' : 'meeting_decision',
+    });
+    const updated = await prisma.monthlyReport.update({
+      where: { id: existing.id },
+      data: { action_items: [...currentItems, newItem] as unknown as Prisma.InputJsonValue },
+    });
+    return NextResponse.json(updated);
+  }
+
+  // Live toggle action status directly from MRM presentation deck
+  if (data.update_action_status) {
+    const { action_id, status } = data.update_action_status as { action_id?: string; status?: ActionItemStatus };
+    const nextSt: ActionItemStatus = status === 'done' || status === 'blocked' ? status : 'open';
+    const currentItems = normalizeActionItems(existing.action_items);
+    const updatedItems = currentItems.map((it) => (it.id === action_id ? { ...it, status: nextSt } : it));
+    const updated = await prisma.monthlyReport.update({
+      where: { id: existing.id },
+      data: { action_items: updatedItems as unknown as Prisma.InputJsonValue },
+    });
+    return NextResponse.json(updated);
+  }
+
+  if (!['owner', 'admin'].includes(session.user.role)) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  }
   if (existing.status === 'draft') {
     return NextResponse.json({ error: 'Hanya report submitted yang bisa di-review' }, { status: 400 });
   }

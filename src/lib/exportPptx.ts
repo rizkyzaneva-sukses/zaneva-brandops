@@ -52,6 +52,7 @@ export interface MonthlyDeckReport {
   kegagalan?: string | null;
   insight_kompetitor?: string | null;
   rencana_strategis?: string | null;
+  action_items?: ActionItem[];
   submitted_by?: string | null;
   reviewed_by?: string | null;
   review_notes?: string | null;

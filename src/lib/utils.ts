@@ -608,6 +608,7 @@ export function getPaceStatus(
 }
 
 export type ActionItemStatus = 'open' | 'done' | 'blocked';
+export type ActionItemSource = 'team_proposal' | 'meeting_decision';
 
 export interface ActionItem {
   id: string;
@@ -615,6 +616,7 @@ export interface ActionItem {
   owner: string;
   due_date: string;
   status: ActionItemStatus;
+  source?: ActionItemSource;
   kpi_name?: string;
   notes?: string;
 }
@@ -626,6 +628,7 @@ export function createActionItem(partial?: Partial<ActionItem>): ActionItem {
     owner: partial?.owner || '',
     due_date: partial?.due_date || '',
     status: partial?.status || 'open',
+    source: partial?.source === 'meeting_decision' ? 'meeting_decision' : 'team_proposal',
     kpi_name: partial?.kpi_name || '',
     notes: partial?.notes || '',
   };
@@ -636,16 +639,54 @@ export function normalizeActionItems(raw: unknown): ActionItem[] {
   return raw.map((item, i) => {
     const r = (item || {}) as Record<string, unknown>;
     const status = r.status === 'done' || r.status === 'blocked' ? r.status : 'open';
+    const source: ActionItemSource = r.source === 'meeting_decision' ? 'meeting_decision' : 'team_proposal';
     return {
       id: String(r.id || `act_${i}`),
       title: String(r.title || ''),
       owner: String(r.owner || ''),
       due_date: String(r.due_date || ''),
       status,
+      source,
       kpi_name: String(r.kpi_name || ''),
       notes: String(r.notes || ''),
     };
   });
+}
+
+export interface ParsedNarrativePoints {
+  style: 'bullet' | 'numbered';
+  items: string[];
+}
+
+/** Parse plain/bulleted/numbered multi-line narrative into clean structured points for UI & PPTX. */
+export function parseNarrativePoints(text?: string | null): ParsedNarrativePoints {
+  const raw = String(text || '').replace(/\r\n/g, '\n').trim();
+  if (!raw) return { style: 'bullet', items: [] };
+
+  const lines = raw
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  if (lines.length === 0) return { style: 'bullet', items: [] };
+
+  const numberedCount = lines.filter((l) => /^\d+[\.)]\s+/.test(l)).length;
+  const style: 'bullet' | 'numbered' = numberedCount >= Math.ceil(lines.length / 2) ? 'numbered' : 'bullet';
+
+  const items = lines
+    .map((l) => l.replace(/^(?:[-*•–—]\s+|\d+[\.)]\s+)/, '').trim())
+    .filter(Boolean);
+
+  return { style, items };
+}
+
+export function serializeNarrativePoints(items: string[], style: 'bullet' | 'numbered'): string {
+  const cleaned = items.map((s) => s.trim()).filter(Boolean);
+  if (cleaned.length === 0) return '';
+  if (style === 'numbered') {
+    return cleaned.map((item, idx) => `${idx + 1}. ${item}`).join('\n');
+  }
+  return cleaned.map((item) => `- ${item}`).join('\n');
 }
 
 // ─── ROLE UTILS ───────────────────────────────────────────────────────────────

@@ -2,7 +2,8 @@
 
 import { useState, useEffect } from 'react';
 import { Download, Presentation } from 'lucide-react';
-import ReportDeckModal from '@/components/reports/ReportDeckModal';
+import BulletPointsInput from '@/components/reports/BulletPointsInput';
+import ReportDeckModal, { type LiveMeetingActionInput } from '@/components/reports/ReportDeckModal';
 import { exportMonthlyPptx } from '@/lib/exportPptx';
 import {
   getMonthOptions,
@@ -15,6 +16,11 @@ import {
   getKpiStatusClass,
   getMonthlyAggMode,
   rollupMonthlyValues,
+  createActionItem,
+  normalizeActionItems,
+  type ActionItem,
+  type ActionItemSource,
+  type ActionItemStatus,
 } from '@/lib/utils';
 
 interface MonthlyReport {
@@ -29,6 +35,7 @@ interface MonthlyReport {
   kegagalan: string;
   insight_kompetitor: string;
   rencana_strategis: string;
+  action_items?: ActionItem[];
   submitted_by: string;
   reviewed_by?: string | null;
   review_notes?: string | null;
@@ -57,6 +64,7 @@ export default function MonthlyReportPage() {
   const [scorecard, setScorecard] = useState<ScorecardEntry[]>([]);
   const [weeksIncluded, setWeeksIncluded] = useState(0);
   const [narasi, setNarasi] = useState({ keberhasilan: '', kegagalan: '', insight_kompetitor: '', rencana_strategis: '' });
+  const [actionItems, setActionItems] = useState<ActionItem[]>([]);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState('');
   const [reviewModalReport, setReviewModalReport] = useState<MonthlyReport | null>(null);
@@ -171,6 +179,7 @@ export default function MonthlyReportPage() {
         month_year: selectedMonth,
         scorecard,
         ...narasi,
+        action_items: actionItems,
         status,
       }),
     });
@@ -194,6 +203,7 @@ export default function MonthlyReportPage() {
     setScorecard(r.scorecard || []);
     setWeeksIncluded(0);
     setNarasi({ keberhasilan: r.keberhasilan || '', kegagalan: r.kegagalan || '', insight_kompetitor: r.insight_kompetitor || '', rencana_strategis: r.rencana_strategis || '' });
+    setActionItems(normalizeActionItems(r.action_items));
     setEditingReport(r);
     setView('form');
   }
@@ -253,6 +263,44 @@ export default function MonthlyReportPage() {
       setTimeout(() => setToast(''), 3500);
     } finally {
       setExportingId(null);
+    }
+  }
+
+  async function handleLiveAddMeetingAction(reportId: string, item: LiveMeetingActionInput) {
+    const res = await fetch('/api/monthly-reports', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: reportId, add_action_item: item }),
+    });
+    if (res.ok) {
+      const updated: MonthlyReport = await res.json();
+      setPresentingReport(updated);
+      setReports((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      if (editingReport?.id === updated.id) {
+        setEditingReport(updated);
+        setActionItems(normalizeActionItems(updated.action_items));
+      }
+      setToast('✅ Keputusan MRM ditambahkan ke Deck & Action Tracker');
+      setTimeout(() => setToast(''), 3000);
+    }
+  }
+
+  async function handleLiveToggleActionStatus(reportId: string, actionId: string, status: ActionItemStatus) {
+    const res = await fetch('/api/monthly-reports', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: reportId, update_action_status: { action_id: actionId, status } }),
+    });
+    if (res.ok) {
+      const updated: MonthlyReport = await res.json();
+      setPresentingReport(updated);
+      setReports((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      if (editingReport?.id === updated.id) {
+        setEditingReport(updated);
+        setActionItems(normalizeActionItems(updated.action_items));
+      }
+      setToast(`✅ Status action diubah ke ${status}`);
+      setTimeout(() => setToast(''), 2500);
     }
   }
 
@@ -400,20 +448,64 @@ export default function MonthlyReportPage() {
         )}
 
         <div className="card" style={{ marginBottom: 20 }}>
-          <h3 style={{ fontSize: 13, fontWeight: 700, color: 'var(--gold)', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: 16 }}>Step 3: Analisis Bulanan</h3>
-          <div style={{ display: 'grid', gap: 16 }}>
+          <h3 style={{ fontSize: 13, fontWeight: 700, color: 'var(--gold)', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: 16 }}>Step 3: Analisis Bulanan (Format Poin / Bullet untuk Slide PPT)</h3>
+          <div style={{ display: 'grid', gap: 18 }}>
             {[
-              { key: 'keberhasilan', label: '🏆 Keberhasilan Terbesar Bulan Ini' },
-              { key: 'kegagalan', label: '⚠️ Kegagalan & Pelajaran' },
-              { key: 'insight_kompetitor', label: '🔭 Insight Kompetitor' },
-              { key: 'rencana_strategis', label: '🎯 Rencana Strategis Bulan Depan' },
+              { key: 'keberhasilan', label: '🏆 Keberhasilan Terbesar Bulan Ini', defaultStyle: 'bullet' as const },
+              { key: 'kegagalan', label: '⚠️ Kegagalan & Pelajaran', defaultStyle: 'bullet' as const },
+              { key: 'insight_kompetitor', label: '🔭 Insight Kompetitor', defaultStyle: 'bullet' as const },
+              { key: 'rencana_strategis', label: '🎯 Rencana Strategis Bulan Depan', defaultStyle: 'numbered' as const },
             ].map(field => (
-              <div key={field.key}>
-                <label style={{ display: 'block', fontSize: 13, fontWeight: 500, color: 'var(--text-secondary)', marginBottom: 6 }}>{field.label}</label>
-                <textarea className="input" rows={4} value={narasi[field.key as keyof typeof narasi]} onChange={e => setNarasi(p => ({ ...p, [field.key]: e.target.value }))} />
-              </div>
+              <BulletPointsInput
+                key={field.key}
+                label={field.label}
+                defaultStyle={field.defaultStyle}
+                value={narasi[field.key as keyof typeof narasi]}
+                onChange={val => setNarasi(p => ({ ...p, [field.key]: val }))}
+              />
             ))}
           </div>
+        </div>
+
+        {/* Step 4: Action Plan Bulanan (Usulan Tim & Keputusan MRM) */}
+        <div className="card" style={{ marginBottom: 20 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+            <h3 style={{ fontSize: 13, fontWeight: 700, color: 'var(--gold)', textTransform: 'uppercase', letterSpacing: '1px' }}>Step 4: Action Plan Bulanan (Usulan Tim &amp; Keputusan Meeting)</h3>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setActionItems((p) => [...p, createActionItem({ source: 'team_proposal' })])}>+ Usulan Tim</button>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setActionItems((p) => [...p, createActionItem({ source: 'meeting_decision' })])}>+ Keputusan Meeting</button>
+            </div>
+          </div>
+          <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 12 }}>Tim isi usulan action bulanan terlebih dahulu. Saat rapat MRM berlangsung, tambahan keputusan bisa langsung diinput live dari Slide Presentasi PPT dan otomatis masuk ke Action Tracker.</p>
+          {actionItems.length === 0 ? (
+            <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: 12 }}>Belum ada action item bulanan.</div>
+          ) : actionItems.map((item, i) => (
+            <div key={item.id} style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1fr 1fr auto', gap: 8, marginBottom: 8 }}>
+              <input className="input" placeholder="Apa yang dikerjakan bulan depan?" value={item.title} onChange={(e) => {
+                const n = [...actionItems]; n[i] = { ...item, title: e.target.value }; setActionItems(n);
+              }} />
+              <input className="input" placeholder="PIC" value={item.owner} onChange={(e) => {
+                const n = [...actionItems]; n[i] = { ...item, owner: e.target.value }; setActionItems(n);
+              }} />
+              <input className="input" type="date" value={item.due_date} onChange={(e) => {
+                const n = [...actionItems]; n[i] = { ...item, due_date: e.target.value }; setActionItems(n);
+              }} />
+              <select className="input" value={item.source || 'team_proposal'} onChange={(e) => {
+                const n = [...actionItems]; n[i] = { ...item, source: e.target.value as ActionItemSource }; setActionItems(n);
+              }}>
+                <option value="team_proposal">Usulan Tim</option>
+                <option value="meeting_decision">Keputusan Meeting</option>
+              </select>
+              <select className="input" value={item.status} onChange={(e) => {
+                const n = [...actionItems]; n[i] = { ...item, status: e.target.value as ActionItemStatus }; setActionItems(n);
+              }}>
+                <option value="open">open</option>
+                <option value="done">done</option>
+                <option value="blocked">blocked</option>
+              </select>
+              <button type="button" className="btn btn-ghost btn-sm" style={{ color: '#EF4444' }} onClick={() => setActionItems((p) => p.filter((_, j) => j !== i))}>✕</button>
+            </div>
+          ))}
         </div>
 
         <div className="no-print" style={{ display: 'flex', justifyContent: 'flex-end', gap: 12 }}>
@@ -437,6 +529,8 @@ export default function MonthlyReportPage() {
               setPresentingReport(null);
               openReviewModal(target);
             }}
+            onAddMeetingAction={(item) => handleLiveAddMeetingAction(presentingReport.id, item)}
+            onToggleActionStatus={(actionId, status) => handleLiveToggleActionStatus(presentingReport.id, actionId, status)}
           />
         )}
       </div>
@@ -447,7 +541,7 @@ export default function MonthlyReportPage() {
     <div>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 24 }}>
         <h1 style={{ fontSize: 24, fontWeight: 700 }}>Monthly Report</h1>
-        <button className="btn btn-primary" onClick={() => { setScorecard([]); setWeeksIncluded(0); setNarasi({ keberhasilan: '', kegagalan: '', insight_kompetitor: '', rencana_strategis: '' }); setEditingReport(null); setView('form'); }}>+ Buat Monthly Report</button>
+        <button className="btn btn-primary" onClick={() => { setScorecard([]); setWeeksIncluded(0); setNarasi({ keberhasilan: '', kegagalan: '', insight_kompetitor: '', rencana_strategis: '' }); setActionItems([]); setEditingReport(null); setView('form'); }}>+ Buat Monthly Report</button>
       </div>
 
       <div className="card">
@@ -582,6 +676,8 @@ export default function MonthlyReportPage() {
             setPresentingReport(null);
             openReviewModal(target);
           }}
+          onAddMeetingAction={(item) => handleLiveAddMeetingAction(presentingReport.id, item)}
+          onToggleActionStatus={(actionId, status) => handleLiveToggleActionStatus(presentingReport.id, actionId, status)}
         />
       )}
       {toast && <div className="toast toast-success">{toast}</div>}

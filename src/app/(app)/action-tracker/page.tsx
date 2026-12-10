@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
-import type { ActionItemStatus } from '@/lib/utils';
+import type { ActionItemSource, ActionItemStatus } from '@/lib/utils';
 
 interface Brand {
   id: string;
@@ -12,6 +12,7 @@ interface Brand {
 interface ActionRow {
   id: string;
   report_id: string;
+  report_type?: 'weekly' | 'monthly';
   brand_id: string;
   brand_name: string;
   week_label: string;
@@ -21,6 +22,7 @@ interface ActionRow {
   owner: string;
   due_date: string;
   status: ActionItemStatus;
+  source?: ActionItemSource;
   kpi_name: string;
   notes: string;
   is_overdue: boolean;
@@ -84,7 +86,12 @@ export default function ActionTrackerPage() {
     const res = await fetch('/api/action-items', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ report_id: item.report_id, action_id: item.id, status: nextStatus }),
+      body: JSON.stringify({
+        report_id: item.report_id,
+        report_type: item.report_type || 'weekly',
+        action_id: item.id,
+        status: nextStatus,
+      }),
     });
     setUpdatingKey(null);
     if (res.ok) {
@@ -113,7 +120,7 @@ export default function ActionTrackerPage() {
         <div>
           <h1 style={{ fontSize: 24, fontWeight: 700, marginBottom: 4 }}>Action Items Tracker</h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: 14 }}>
-            Kawal seluruh komitmen perbaikan lintas brand &amp; lintas minggu dari Weekly Report
+            Kawal seluruh komitmen perbaikan (Usulan Tim &amp; Keputusan Meeting) lintas brand dari WRM &amp; MRM
           </p>
         </div>
         <Link href="/weekly-report" className="btn btn-secondary btn-sm">📅 Buka Weekly Report →</Link>
@@ -184,8 +191,16 @@ export default function ActionTrackerPage() {
                     <tr key={key}>
                       <td>
                         <div style={{ fontWeight: 500 }}>{it.title}</div>
-                        {it.kpi_name && <div style={{ fontSize: 11, color: 'var(--gold)' }}>KPI: {it.kpi_name}</div>}
-                        {it.notes && <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{it.notes}</div>}
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                          <span className={`badge ${it.source === 'meeting_decision' ? 'role-owner' : 'role-admin_marketplace'}`} style={{ fontSize: 9 }}>
+                            {it.source === 'meeting_decision' ? 'Keputusan Meeting' : 'Usulan Tim'}
+                          </span>
+                          <span className="badge role-brand_manager" style={{ fontSize: 9 }}>
+                            {it.report_type === 'monthly' ? 'MRM' : 'WRM'}
+                          </span>
+                          {it.kpi_name && <span style={{ fontSize: 11, color: 'var(--gold)' }}>KPI: {it.kpi_name}</span>}
+                        </div>
+                        {it.notes && <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3 }}>{it.notes}</div>}
                       </td>
                       <td>
                         <div style={{ fontWeight: 600, color: 'var(--gold)', fontSize: 13 }}>{it.brand_name}</div>

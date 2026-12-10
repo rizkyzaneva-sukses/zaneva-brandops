@@ -9,6 +9,7 @@ import {
   Edit3,
   Maximize2,
   Minimize2,
+  Plus,
   Printer,
   X,
 } from 'lucide-react';
@@ -20,7 +21,10 @@ import {
   getKpiStatusClass,
   getProgressColor,
   normalizeActionItems,
+  parseNarrativePoints,
   parseNum,
+  type ActionItem,
+  type ActionItemStatus,
 } from '@/lib/utils';
 import {
   exportMonthlyPptx,
@@ -28,6 +32,13 @@ import {
   type MonthlyDeckReport,
   type WeeklyDeckReport,
 } from '@/lib/exportPptx';
+
+export interface LiveMeetingActionInput {
+  title: string;
+  owner: string;
+  due_date: string;
+  source: 'meeting_decision' | 'team_proposal';
+}
 
 type DeckProps =
   | {
@@ -37,6 +48,8 @@ type DeckProps =
       onClose: () => void;
       onEdit?: () => void;
       onReview?: () => void;
+      onAddMeetingAction?: (item: LiveMeetingActionInput) => Promise<void>;
+      onToggleActionStatus?: (actionId: string, status: ActionItemStatus) => Promise<void>;
     }
   | {
       mode: 'monthly';
@@ -45,6 +58,8 @@ type DeckProps =
       onClose: () => void;
       onEdit?: () => void;
       onReview?: () => void;
+      onAddMeetingAction?: (item: LiveMeetingActionInput) => Promise<void>;
+      onToggleActionStatus?: (actionId: string, status: ActionItemStatus) => Promise<void>;
     };
 
 interface SlideDef {
@@ -56,22 +71,234 @@ interface SlideDef {
 }
 
 export default function ReportDeckModal(props: DeckProps) {
-  const { mode, canReview, onClose, onEdit, onReview } = props;
+  const { mode, canReview, onClose, onEdit, onReview, onAddMeetingAction, onToggleActionStatus } = props;
   const [slideIdx, setSlideIdx] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [exporting, setExporting] = useState(false);
+
+  // Live meeting action quick-add state
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [newAction, setNewAction] = useState<LiveMeetingActionInput>({
+    title: '',
+    owner: '',
+    due_date: '',
+    source: 'meeting_decision',
+  });
+  const [addingAction, setAddingAction] = useState(false);
+  const [updatingActionId, setUpdatingActionId] = useState<string | null>(null);
+
   const containerRef = useRef<HTMLDivElement>(null);
 
   const brandName = props.report.brand_name;
   const periodLabel = mode === 'weekly' ? props.report.week_label : props.report.month_label;
 
-  const slides: SlideDef[] = mode === 'weekly' ? buildWeeklySlides(props.report) : buildMonthlySlides(props.report);
+  async function submitLiveAction(e: React.FormEvent) {
+    e.preventDefault();
+    if (!onAddMeetingAction || !newAction.title.trim()) return;
+    setAddingAction(true);
+    try {
+      await onAddMeetingAction({
+        ...newAction,
+        title: newAction.title.trim(),
+        owner: newAction.owner.trim(),
+      });
+      setNewAction({ title: '', owner: '', due_date: '', source: 'meeting_decision' });
+      setShowAddForm(false);
+    } finally {
+      setAddingAction(false);
+    }
+  }
+
+  async function handleStatusToggle(actionId: string, status: ActionItemStatus) {
+    if (!onToggleActionStatus) return;
+    setUpdatingActionId(actionId);
+    try {
+      await onToggleActionStatus(actionId, status);
+    } finally {
+      setUpdatingActionId(null);
+    }
+  }
+
+  const renderActionsSlide = (rawActions: ActionItem[] | undefined, emptyLabel: string) => {
+    const actions = normalizeActionItems(rawActions);
+    const meetingCount = actions.filter((a) => a.source === 'meeting_decision').length;
+    const teamCount = actions.length - meetingCount;
+
+    return (
+      <div className="space-y-4">
+        <div className="no-print flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-2 text-xs font-mono">
+            <span className="px-2.5 py-1 rounded-md bg-sky-500/15 text-sky-300 border border-sky-400/30">
+              Usulan Tim: {teamCount}
+            </span>
+            <span className="px-2.5 py-1 rounded-md bg-[#2A2216] text-[#E6C495] border border-[#D7AF7C]/40">
+              Keputusan Meeting: {meetingCount}
+            </span>
+          </div>
+          {onAddMeetingAction && (
+            <button
+              type="button"
+              onClick={() => setShowAddForm((v) => !v)}
+              className="btn btn-primary btn-sm"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              {showAddForm ? 'Tutup Form' : 'Tambah Keputusan Meeting'}
+            </button>
+          )}
+        </div>
+
+        {showAddForm && onAddMeetingAction && (
+          <form
+            onSubmit={submitLiveAction}
+            className="no-print rounded-xl p-4 bg-[#141414] border border-[#D7AF7C]/40 space-y-3"
+          >
+            <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#D7AF7C]">
+              Tambah Keputusan / Usulan Baru (Live saat Meeting)
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
+              <input
+                className="input md:col-span-5"
+                placeholder="Apa keputusan / aksi yang harus dikerjakan?"
+                value={newAction.title}
+                onChange={(e) => setNewAction((p) => ({ ...p, title: e.target.value }))}
+                required
+              />
+              <input
+                className="input md:col-span-2"
+                placeholder="PIC"
+                value={newAction.owner}
+                onChange={(e) => setNewAction((p) => ({ ...p, owner: e.target.value }))}
+              />
+              <input
+                className="input md:col-span-2"
+                type="date"
+                value={newAction.due_date}
+                onChange={(e) => setNewAction((p) => ({ ...p, due_date: e.target.value }))}
+              />
+              <select
+                className="input md:col-span-3"
+                value={newAction.source}
+                onChange={(e) =>
+                  setNewAction((p) => ({
+                    ...p,
+                    source: e.target.value as 'meeting_decision' | 'team_proposal',
+                  }))
+                }
+              >
+                <option value="meeting_decision">Keputusan Meeting</option>
+                <option value="team_proposal">Usulan Tim</option>
+              </select>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAddForm(false)}
+                className="btn btn-sm bg-white/10 text-neutral-200 hover:bg-white/20"
+              >
+                Batal
+              </button>
+              <button type="submit" disabled={addingAction} className="btn btn-primary btn-sm">
+                {addingAction ? 'Menyimpan...' : 'Simpan ke Deck & Action Tracker'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {actions.length === 0 ? (
+          <div className="py-12 text-center text-neutral-400 text-sm rounded-xl border border-white/10 bg-[#121212]">
+            {emptyLabel}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-sm">
+              <thead>
+                <tr className="bg-[#151515] border-b border-white/10 text-[11px] font-mono uppercase tracking-wider text-[#D7AF7C]">
+                  <th className="py-2.5 px-3 text-center w-10">#</th>
+                  <th className="py-2.5 px-3 text-left">Action Item</th>
+                  <th className="py-2.5 px-3 text-center">Sumber</th>
+                  <th className="py-2.5 px-3 text-left">PIC</th>
+                  <th className="py-2.5 px-3 text-center">Deadline</th>
+                  <th className="py-2.5 px-3 text-center">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {actions.map((a, idx) => {
+                  const isMeeting = a.source === 'meeting_decision';
+                  return (
+                    <tr key={a.id} className="border-b border-white/5 hover:bg-white/[0.02]">
+                      <td className="py-2.5 px-3 text-center font-mono text-neutral-400">{idx + 1}</td>
+                      <td className="py-2.5 px-3 font-medium text-white">
+                        {a.title || '—'}
+                        {a.kpi_name && (
+                          <div className="text-[11px] font-mono text-[#D7AF7C] mt-0.5">KPI: {a.kpi_name}</div>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 text-center">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono font-semibold border ${
+                            isMeeting
+                              ? 'bg-[#2A2216] text-[#E6C495] border-[#D7AF7C]/45'
+                              : 'bg-sky-500/15 text-sky-300 border-sky-400/35'
+                          }`}
+                        >
+                          {isMeeting ? 'Keputusan Meeting' : 'Usulan Tim'}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 font-semibold text-[#D7AF7C]">{a.owner || '—'}</td>
+                      <td className="py-2.5 px-3 text-center font-mono text-neutral-300">{a.due_date || '—'}</td>
+                      <td className="py-2.5 px-3 text-center">
+                        {onToggleActionStatus ? (
+                          <select
+                            className="no-print rounded-md px-2 py-1 text-xs font-mono font-semibold bg-[#151515] text-white border border-white/20 cursor-pointer"
+                            value={a.status}
+                            disabled={updatingActionId === a.id}
+                            onChange={(e) => handleStatusToggle(a.id, e.target.value as ActionItemStatus)}
+                          >
+                            <option value="open">OPEN</option>
+                            <option value="done">DONE</option>
+                            <option value="blocked">BLOCKED</option>
+                          </select>
+                        ) : (
+                          <span
+                            className={`badge ${
+                              a.status === 'done'
+                                ? 'status-achieved'
+                                : a.status === 'blocked'
+                                  ? 'status-behind'
+                                  : 'status-at-risk'
+                            }`}
+                          >
+                            {a.status}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const slides: SlideDef[] =
+    mode === 'weekly'
+      ? buildWeeklySlides(props.report, renderActionsSlide)
+      : buildMonthlySlides(props.report, renderActionsSlide);
   const total = slides.length;
   const safeIdx = Math.min(Math.max(slideIdx, 0), total - 1);
   const current = slides[safeIdx];
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
+      if (isTyping) return;
+
       if (e.key === 'ArrowRight' || e.key === 'PageDown') {
         e.preventDefault();
         setSlideIdx((i) => Math.min(i + 1, total - 1));
@@ -202,10 +429,8 @@ export default function ReportDeckModal(props: DeckProps) {
       {/* Interactive 16:9 Slide Stage (Screen) */}
       <div className="no-print flex-1 overflow-auto flex items-center justify-center p-4 sm:p-6">
         <div className="w-full max-w-[1180px] aspect-[16/9] min-h-[540px] bg-[#0A0A0A] border border-white/10 rounded-2xl shadow-2xl flex flex-col overflow-hidden relative">
-          {/* Top Gold Rule */}
           <div className="h-1.5 w-full bg-gradient-to-r from-[#D7AF7C] via-[#E6C495] to-[#BD9159] shrink-0" />
 
-          {/* Slide Header (except Cover slide 0) */}
           {safeIdx > 0 && (
             <div className="px-8 pt-6 pb-4 border-b border-white/10 flex items-end justify-between gap-4 shrink-0">
               <div>
@@ -223,10 +448,8 @@ export default function ReportDeckModal(props: DeckProps) {
             </div>
           )}
 
-          {/* Slide Body */}
           <div className="flex-1 overflow-y-auto px-8 py-6">{current.render()}</div>
 
-          {/* Slide Footer */}
           <div className="px-8 py-3 border-t border-white/10 flex items-center justify-between text-[11px] text-neutral-400 shrink-0 bg-[#080808]">
             <span className="font-mono">ZANEVA BrandOps · Executive Review Deck</span>
             <span className="font-mono font-semibold text-[#D7AF7C]">
@@ -315,30 +538,43 @@ function NarrativeCard({
   accent: string;
   body?: string | null;
 }) {
-  const hasText = Boolean(body && body.trim());
+  const parsed = parseNarrativePoints(body);
   return (
     <div className="rounded-xl bg-[#131313] border border-white/10 overflow-hidden flex flex-col h-full">
       <div className="h-1 w-full" style={{ background: accent }} />
       <div className="p-5 flex-1 flex flex-col">
         <div
-          className="text-xs font-mono font-bold uppercase tracking-widest mb-3"
+          className="text-xs font-mono font-bold uppercase tracking-widest mb-3.5"
           style={{ color: accent }}
         >
           {title}
         </div>
-        <div
-          className={`text-sm leading-relaxed whitespace-pre-wrap flex-1 ${
-            hasText ? 'text-neutral-100' : 'text-neutral-500 italic'
-          }`}
-        >
-          {hasText ? body : 'Belum diisi.'}
-        </div>
+        {parsed.items.length === 0 ? (
+          <div className="text-sm text-neutral-500 italic">Belum diisi.</div>
+        ) : (
+          <ul className="space-y-2.5 flex-1">
+            {parsed.items.map((pt, idx) => (
+              <li key={idx} className="flex items-start gap-2.5 text-sm text-neutral-100 leading-relaxed">
+                <span
+                  className="font-mono text-xs font-bold shrink-0 mt-0.5 min-w-[18px]"
+                  style={{ color: accent }}
+                >
+                  {parsed.style === 'numbered' ? `${idx + 1}.` : '•'}
+                </span>
+                <span>{pt}</span>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     </div>
   );
 }
 
-function buildWeeklySlides(report: WeeklyDeckReport): SlideDef[] {
+function buildWeeklySlides(
+  report: WeeklyDeckReport,
+  renderActionsSlide: (rawActions: ActionItem[] | undefined, emptyLabel: string) => React.ReactNode
+): SlideDef[] {
   const kpis = (report.kpis || []).map((k) => {
     const targetVal = parseNum(k.target);
     const actualVal = parseNum(k.actual);
@@ -528,7 +764,7 @@ function buildWeeklySlides(report: WeeklyDeckReport): SlideDef[] {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5 h-full min-h-[340px]">
           <NarrativeCard title="Root Cause — Akar Masalah" accent="#F87171" body={report.root_cause} />
           <div className="grid grid-rows-2 gap-4">
-            <NarrativeCard title="Action Plan (Narasi)" accent="#D7AF7C" body={report.action_plan} />
+            <NarrativeCard title="Action Plan (Poin Utama)" accent="#D7AF7C" body={report.action_plan} />
             <NarrativeCard
               title="Eskalasi ke Owner"
               accent="#60A5FA"
@@ -541,59 +777,21 @@ function buildWeeklySlides(report: WeeklyDeckReport): SlideDef[] {
     {
       id: 'actions',
       label: 'Action Items',
-      kicker: 'Komitmen Eksekusi',
+      kicker: 'Komitmen Eksekusi (Usulan Tim + Keputusan Meeting)',
       title: 'Action Items Minggu Depan',
       render: () =>
-        actions.length === 0 ? (
-          <div className="h-full flex items-center justify-center text-neutral-400 text-sm">
-            Belum ada Action Item yang dicatat pada Weekly Report ini.
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-sm">
-              <thead>
-                <tr className="bg-[#151515] border-b border-white/10 text-[11px] font-mono uppercase tracking-wider text-[#D7AF7C]">
-                  <th className="py-3 px-3 text-center w-12">#</th>
-                  <th className="py-3 px-3 text-left">Komitmen / Action Item</th>
-                  <th className="py-3 px-3 text-left">PIC</th>
-                  <th className="py-3 px-3 text-center">Deadline</th>
-                  <th className="py-3 px-3 text-center">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {actions.map((a, idx) => (
-                  <tr key={a.id} className="border-b border-white/5">
-                    <td className="py-3 px-3 text-center font-mono text-neutral-400">{idx + 1}</td>
-                    <td className="py-3 px-3 font-medium text-white">
-                      {a.title || '—'}
-                      {a.kpi_name && <div className="text-[11px] font-mono text-[#D7AF7C] mt-0.5">KPI: {a.kpi_name}</div>}
-                    </td>
-                    <td className="py-3 px-3 font-semibold text-[#D7AF7C]">{a.owner || '—'}</td>
-                    <td className="py-3 px-3 text-center font-mono text-neutral-300">{a.due_date || '—'}</td>
-                    <td className="py-3 px-3 text-center">
-                      <span
-                        className={`badge ${
-                          a.status === 'done'
-                            ? 'status-achieved'
-                            : a.status === 'blocked'
-                              ? 'status-behind'
-                              : 'status-at-risk'
-                        }`}
-                      >
-                        {a.status}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+        renderActionsSlide(
+          report.action_items,
+          'Belum ada Action Item. Klik "Tambah Keputusan Meeting" di atas untuk menambahkan langsung saat rapat.'
         ),
     },
   ];
 }
 
-function buildMonthlySlides(report: MonthlyDeckReport): SlideDef[] {
+function buildMonthlySlides(
+  report: MonthlyDeckReport,
+  renderActionsSlide: (rawActions: ActionItem[] | undefined, emptyLabel: string) => React.ReactNode
+): SlideDef[] {
   const scorecard = report.scorecard || [];
   const overallScore =
     scorecard.length > 0 ? Math.round(scorecard.reduce((s, e) => s + (e.score || 0), 0) / scorecard.length) : 0;
@@ -773,6 +971,17 @@ function buildMonthlySlides(report: MonthlyDeckReport): SlideDef[] {
           <NarrativeCard title="Rencana Strategis Bulan Depan" accent="#D7AF7C" body={report.rencana_strategis} />
         </div>
       ),
+    },
+    {
+      id: 'actions',
+      label: 'Action Plan',
+      kicker: 'Komitmen Bulanan (Usulan Tim + Keputusan Meeting)',
+      title: 'Action Items & Keputusan MRM',
+      render: () =>
+        renderActionsSlide(
+          report.action_items,
+          'Belum ada Action Item bulanan. Klik "Tambah Keputusan Meeting" di atas untuk menambahkan langsung saat rapat MRM.'
+        ),
     },
   ];
 }

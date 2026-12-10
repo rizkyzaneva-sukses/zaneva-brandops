@@ -213,6 +213,7 @@ model MonthlyReport {
   kegagalan           String?      @db.Text
   insight_kompetitor  String?      @db.Text
   rencana_strategis   String?      @db.Text
+  action_items        Json         @default("[]")
   status              ReportStatus @default(draft)
   reviewed_by         String?
   reviewed_at         DateTime?

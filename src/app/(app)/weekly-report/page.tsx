@@ -2,7 +2,8 @@
 
 import { useState, useEffect } from 'react';
 import { Download, Presentation } from 'lucide-react';
-import ReportDeckModal from '@/components/reports/ReportDeckModal';
+import BulletPointsInput from '@/components/reports/BulletPointsInput';
+import ReportDeckModal, { type LiveMeetingActionInput } from '@/components/reports/ReportDeckModal';
 import { exportWeeklyPptx } from '@/lib/exportPptx';
 import {
   getWeekOptions,
@@ -20,6 +21,8 @@ import {
   createActionItem,
   normalizeActionItems,
   type ActionItem,
+  type ActionItemSource,
+  type ActionItemStatus,
 } from '@/lib/utils';
 
 interface KpiEntry {
@@ -480,6 +483,45 @@ export default function WeeklyReportPage() {
     }
   }
 
+  async function handleLiveAddMeetingAction(reportId: string, item: LiveMeetingActionInput) {
+    const res = await fetch('/api/weekly-reports', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: reportId, add_action_item: item }),
+    });
+    if (res.ok) {
+      const updated: WeeklyReport = await res.json();
+      setPresentingReport(updated);
+      setReports((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      if (editingReport?.id === updated.id) {
+        setEditingReport(updated);
+        setActionItems(normalizeActionItems(updated.action_items));
+      }
+      showToast('✅ Keputusan meeting ditambahkan ke Deck & Action Tracker');
+    } else {
+      const err = await res.json().catch(() => ({}));
+      showToast(`❌ ${err.error || 'Gagal menambahkan action'}`, 4000);
+    }
+  }
+
+  async function handleLiveToggleActionStatus(reportId: string, actionId: string, status: ActionItemStatus) {
+    const res = await fetch('/api/weekly-reports', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: reportId, update_action_status: { action_id: actionId, status } }),
+    });
+    if (res.ok) {
+      const updated: WeeklyReport = await res.json();
+      setPresentingReport(updated);
+      setReports((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      if (editingReport?.id === updated.id) {
+        setEditingReport(updated);
+        setActionItems(normalizeActionItems(updated.action_items));
+      }
+      showToast(`✅ Status action diubah ke ${status}`);
+    }
+  }
+
   const STATUS_CLASS: Record<string, string> = {
     draft: 'status-behind',
     submitted: 'status-on-track',
@@ -681,15 +723,18 @@ export default function WeeklyReportPage() {
 
         {/* Step 4: Action items minggu ini */}
         <div className="card" style={{ marginBottom: 20 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-            <h3 style={{ fontSize: 13, fontWeight: 700, color: 'var(--gold)', textTransform: 'uppercase', letterSpacing: '1px' }}>Step 4: Action Items Minggu Depan</h3>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setActionItems((p) => [...p, createActionItem()])}>+ Tambah</button>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+            <h3 style={{ fontSize: 13, fontWeight: 700, color: 'var(--gold)', textTransform: 'uppercase', letterSpacing: '1px' }}>Step 4: Action Items Minggu Depan (Usulan Tim &amp; Keputusan Meeting)</h3>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setActionItems((p) => [...p, createActionItem({ source: 'team_proposal' })])}>+ Usulan Tim</button>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setActionItems((p) => [...p, createActionItem({ source: 'meeting_decision' })])}>+ Keputusan Meeting</button>
+            </div>
           </div>
-          <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 12 }}>Max 3 action ideal. Wajib jika ada KPI score &lt; 70%.</p>
+          <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 12 }}>BM isi Usulan Tim dulu sebelum rapat (wajib jika KPI &lt; 70%). Tambahan saat rapat bisa ditandai Keputusan Meeting — atau ditambahkan live dari layar Presentasi PPT.</p>
           {actionItems.length === 0 ? (
             <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: 12 }}>Belum ada action item.</div>
           ) : actionItems.map((item, i) => (
-            <div key={item.id} style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1fr auto', gap: 8, marginBottom: 8 }}>
+            <div key={item.id} style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1fr 1fr auto', gap: 8, marginBottom: 8 }}>
               <input className="input" placeholder="Apa yang dikerjakan?" value={item.title} onChange={(e) => {
                 const n = [...actionItems]; n[i] = { ...item, title: e.target.value }; setActionItems(n);
               }} />
@@ -699,6 +744,12 @@ export default function WeeklyReportPage() {
               <input className="input" type="date" value={item.due_date} onChange={(e) => {
                 const n = [...actionItems]; n[i] = { ...item, due_date: e.target.value }; setActionItems(n);
               }} />
+              <select className="input" value={item.source || 'team_proposal'} onChange={(e) => {
+                const n = [...actionItems]; n[i] = { ...item, source: e.target.value as ActionItemSource }; setActionItems(n);
+              }}>
+                <option value="team_proposal">Usulan Tim</option>
+                <option value="meeting_decision">Keputusan Meeting</option>
+              </select>
               <select className="input" value={item.status} onChange={(e) => {
                 const n = [...actionItems]; n[i] = { ...item, status: e.target.value as ActionItem['status'] }; setActionItems(n);
               }}>
@@ -711,26 +762,24 @@ export default function WeeklyReportPage() {
           ))}
         </div>
 
-        {/* Step 5: Narasi */}
+        {/* Step 5: Narasi (Structured Bullet & Numbering for PPT) */}
         <div className="card" style={{ marginBottom: 20 }}>
-          <h3 style={{ fontSize: 13, fontWeight: 700, color: 'var(--gold)', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: 16 }}>Step 5: Narasi</h3>
-          <div style={{ display: 'grid', gap: 16 }}>
+          <h3 style={{ fontSize: 13, fontWeight: 700, color: 'var(--gold)', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: 16 }}>Step 5: Narasi (Format Poin / Bullet untuk Slide PPT)</h3>
+          <div style={{ display: 'grid', gap: 18 }}>
             {[
-              { key: 'highlights', label: '✨ Highlights — Pencapaian Terbaik Minggu Ini' },
-              { key: 'lowlights', label: '⚠️ Lowlights — Masalah / Kekurangan' },
-              { key: 'root_cause', label: '🔍 Root Cause — Wajib jika ada KPI score < 70%' },
-              { key: 'action_plan', label: '📋 Action Plan (narasi bebas, opsional)' },
-              { key: 'eskalasi', label: '🚨 Eskalasi ke Owner (opsional)' },
+              { key: 'highlights', label: '✨ Highlights — Pencapaian Terbaik Minggu Ini', defaultStyle: 'bullet' as const },
+              { key: 'lowlights', label: '⚠️ Lowlights — Masalah / Kekurangan', defaultStyle: 'bullet' as const },
+              { key: 'root_cause', label: '🔍 Root Cause — Wajib jika ada KPI score < 70%', defaultStyle: 'numbered' as const },
+              { key: 'action_plan', label: '📋 Action Plan (ringkasan poin, opsional)', defaultStyle: 'numbered' as const },
+              { key: 'eskalasi', label: '🚨 Eskalasi ke Owner (opsional)', defaultStyle: 'bullet' as const },
             ].map(field => (
-              <div key={field.key}>
-                <label style={{ display: 'block', fontSize: 13, fontWeight: 500, color: 'var(--text-secondary)', marginBottom: 6 }}>{field.label}</label>
-                <textarea
-                  className="input"
-                  rows={3}
-                  value={narasi[field.key as keyof typeof narasi]}
-                  onChange={e => setNarasi(p => ({ ...p, [field.key]: e.target.value }))}
-                />
-              </div>
+              <BulletPointsInput
+                key={field.key}
+                label={field.label}
+                defaultStyle={field.defaultStyle}
+                value={narasi[field.key as keyof typeof narasi]}
+                onChange={val => setNarasi(p => ({ ...p, [field.key]: val }))}
+              />
             ))}
           </div>
         </div>
@@ -766,6 +815,8 @@ export default function WeeklyReportPage() {
               setPresentingReport(null);
               openReviewModal(target);
             }}
+            onAddMeetingAction={(item) => handleLiveAddMeetingAction(presentingReport.id, item)}
+            onToggleActionStatus={(actionId, status) => handleLiveToggleActionStatus(presentingReport.id, actionId, status)}
           />
         )}
       </div>
@@ -916,6 +967,8 @@ export default function WeeklyReportPage() {
             setPresentingReport(null);
             openReviewModal(target);
           }}
+          onAddMeetingAction={(item) => handleLiveAddMeetingAction(presentingReport.id, item)}
+          onToggleActionStatus={(actionId, status) => handleLiveToggleActionStatus(presentingReport.id, actionId, status)}
         />
       )}
       {toast && <div className="toast toast-success">{toast}</div>}
