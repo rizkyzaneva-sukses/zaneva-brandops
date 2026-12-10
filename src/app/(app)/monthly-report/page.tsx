@@ -1,6 +1,9 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { Download, Presentation } from 'lucide-react';
+import ReportDeckModal from '@/components/reports/ReportDeckModal';
+import { exportMonthlyPptx } from '@/lib/exportPptx';
 import {
   getMonthOptions,
   getPeriodsForMonth,
@@ -59,6 +62,8 @@ export default function MonthlyReportPage() {
   const [reviewModalReport, setReviewModalReport] = useState<MonthlyReport | null>(null);
   const [reviewDecision, setReviewDecision] = useState<'reviewed' | 'needs_revision'>('reviewed');
   const [reviewNotes, setReviewNotes] = useState('');
+  const [presentingReport, setPresentingReport] = useState<MonthlyReport | null>(null);
+  const [exportingId, setExportingId] = useState<string | null>(null);
   const monthOptions = getMonthOptions(6);
 
   useEffect(() => {
@@ -237,6 +242,20 @@ export default function MonthlyReportPage() {
     setReviewNotes(r.review_notes || '');
   }
 
+  async function handleQuickPptx(r: MonthlyReport) {
+    setExportingId(r.id);
+    try {
+      await exportMonthlyPptx(r);
+      setToast('✅ File PowerPoint MRM (.pptx) berhasil diunduh');
+      setTimeout(() => setToast(''), 3000);
+    } catch {
+      setToast('❌ Gagal membuat file PPTX');
+      setTimeout(() => setToast(''), 3500);
+    } finally {
+      setExportingId(null);
+    }
+  }
+
   if (view === 'form') {
     const overallScore = scorecard.length > 0 ? Math.round(scorecard.reduce((a, b) => a + b.score, 0) / scorecard.length) : 0;
     const brandOptions = user && !['owner', 'admin'].includes(user.role) && user.brand_id
@@ -250,9 +269,24 @@ export default function MonthlyReportPage() {
             <button className="btn btn-ghost btn-sm no-print" onClick={() => setView('list')}>← Kembali</button>
             <h1 style={{ fontSize: 20, fontWeight: 700 }}>{editingReport ? 'Edit' : 'Buat'} Monthly Report</h1>
           </div>
-          <button type="button" className="btn btn-secondary btn-sm no-print" onClick={() => window.print()}>
-            🖨️ Cetak / Save PDF
-          </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }} className="no-print">
+            {editingReport?.id && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  const full = reports.find((x) => x.id === editingReport.id);
+                  if (full) setPresentingReport(full);
+                }}
+              >
+                <Presentation className="w-3.5 h-3.5" />
+                Mode Presentasi (PPT)
+              </button>
+            )}
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.print()}>
+              🖨️ Cetak / Save PDF
+            </button>
+          </div>
         </div>
 
         {editingReport?.review_notes && (
@@ -387,6 +421,24 @@ export default function MonthlyReportPage() {
           <button className="btn btn-primary" onClick={() => handleSave('submitted')} disabled={saving}>✅ Submit Monthly Report</button>
         </div>
         {toast && <div className="toast toast-success">{toast}</div>}
+        {presentingReport && (
+          <ReportDeckModal
+            mode="monthly"
+            report={presentingReport}
+            canReview={Boolean(user && ['owner', 'admin'].includes(user.role) && presentingReport.status !== 'draft')}
+            onClose={() => setPresentingReport(null)}
+            onEdit={() => {
+              const target = presentingReport;
+              setPresentingReport(null);
+              openEdit(target);
+            }}
+            onReview={() => {
+              const target = presentingReport;
+              setPresentingReport(null);
+              openReviewModal(target);
+            }}
+          />
+        )}
       </div>
     );
   }
@@ -424,7 +476,24 @@ export default function MonthlyReportPage() {
                     )}
                   </td>
                   <td>
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <button
+                        className="btn btn-primary btn-sm"
+                        onClick={() => setPresentingReport(r)}
+                        title="Buka tampilan Slide Presentasi 16:9 ala PowerPoint"
+                      >
+                        <Presentation className="w-3.5 h-3.5" />
+                        Presentasi
+                      </button>
+                      <button
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => handleQuickPptx(r)}
+                        disabled={exportingId === r.id}
+                        title="Download file PowerPoint (.pptx)"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        {exportingId === r.id ? '...' : 'PPTX'}
+                      </button>
                       <button className="btn btn-ghost btn-sm" onClick={() => openEdit(r)}>Edit</button>
                       {user && ['owner', 'admin'].includes(user.role) && ['submitted', 'needs_revision'].includes(r.status) && (
                         <button className="btn btn-ghost btn-sm" style={{ color: '#10B981' }} onClick={() => openReviewModal(r)}>Review ✓</button>
@@ -496,6 +565,24 @@ export default function MonthlyReportPage() {
             </div>
           </div>
         </div>
+      )}
+      {presentingReport && (
+        <ReportDeckModal
+          mode="monthly"
+          report={presentingReport}
+          canReview={Boolean(user && ['owner', 'admin'].includes(user.role) && presentingReport.status !== 'draft')}
+          onClose={() => setPresentingReport(null)}
+          onEdit={() => {
+            const target = presentingReport;
+            setPresentingReport(null);
+            openEdit(target);
+          }}
+          onReview={() => {
+            const target = presentingReport;
+            setPresentingReport(null);
+            openReviewModal(target);
+          }}
+        />
       )}
       {toast && <div className="toast toast-success">{toast}</div>}
     </div>

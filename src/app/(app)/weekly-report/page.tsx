@@ -1,6 +1,9 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { Download, Presentation } from 'lucide-react';
+import ReportDeckModal from '@/components/reports/ReportDeckModal';
+import { exportWeeklyPptx } from '@/lib/exportPptx';
 import {
   getWeekOptions,
   formatNum,
@@ -75,6 +78,8 @@ export default function WeeklyReportPage() {
   const [reviewModalReport, setReviewModalReport] = useState<WeeklyReport | null>(null);
   const [reviewDecision, setReviewDecision] = useState<'reviewed' | 'needs_revision'>('reviewed');
   const [reviewNotes, setReviewNotes] = useState('');
+  const [presentingReport, setPresentingReport] = useState<WeeklyReport | null>(null);
+  const [exportingId, setExportingId] = useState<string | null>(null);
   const baseWeekOptions = getWeekOptions(6);
   const extraWeeks = reports
     .filter((r) => !baseWeekOptions.some((w) => w.week_label === r.week_label))
@@ -463,6 +468,18 @@ export default function WeeklyReportPage() {
     setReviewNotes(r.review_notes || '');
   }
 
+  async function handleQuickPptx(r: WeeklyReport) {
+    setExportingId(r.id);
+    try {
+      await exportWeeklyPptx(r);
+      showToast('✅ File PowerPoint WRM (.pptx) berhasil diunduh');
+    } catch {
+      showToast('❌ Gagal membuat file PPTX', 4000);
+    } finally {
+      setExportingId(null);
+    }
+  }
+
   const STATUS_CLASS: Record<string, string> = {
     draft: 'status-behind',
     submitted: 'status-on-track',
@@ -482,9 +499,24 @@ export default function WeeklyReportPage() {
             <button className="btn btn-ghost btn-sm no-print" onClick={() => setView('list')}>← Kembali</button>
             <h1 style={{ fontSize: 20, fontWeight: 700 }}>{editingReport ? 'Edit' : 'Buat'} Weekly Report</h1>
           </div>
-          <button type="button" className="btn btn-secondary btn-sm no-print" onClick={() => window.print()}>
-            🖨️ Cetak / Save PDF
-          </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }} className="no-print">
+            {editingReport?.id && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  const full = reports.find((x) => x.id === editingReport.id);
+                  if (full) setPresentingReport(full);
+                }}
+              >
+                <Presentation className="w-3.5 h-3.5" />
+                Mode Presentasi (PPT)
+              </button>
+            )}
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.print()}>
+              🖨️ Cetak / Save PDF
+            </button>
+          </div>
         </div>
 
         {editingReport?.review_notes && (
@@ -718,6 +750,24 @@ export default function WeeklyReportPage() {
         </div>
 
         {toast && <div className="toast toast-success">{toast}</div>}
+        {presentingReport && (
+          <ReportDeckModal
+            mode="weekly"
+            report={presentingReport}
+            canReview={Boolean(user && ['owner', 'admin'].includes(user.role) && presentingReport.status !== 'draft')}
+            onClose={() => setPresentingReport(null)}
+            onEdit={() => {
+              const target = presentingReport;
+              setPresentingReport(null);
+              openEdit(target);
+            }}
+            onReview={() => {
+              const target = presentingReport;
+              setPresentingReport(null);
+              openReviewModal(target);
+            }}
+          />
+        )}
       </div>
     );
   }
@@ -751,7 +801,24 @@ export default function WeeklyReportPage() {
                 </td>
                 <td style={{ color: 'var(--text-muted)', fontSize: 13 }}>{r.submitted_by || '—'}</td>
                 <td>
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <button
+                      className="btn btn-primary btn-sm"
+                      onClick={() => setPresentingReport(r)}
+                      title="Buka tampilan Slide Presentasi 16:9 ala PowerPoint"
+                    >
+                      <Presentation className="w-3.5 h-3.5" />
+                      Presentasi
+                    </button>
+                    <button
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => handleQuickPptx(r)}
+                      disabled={exportingId === r.id}
+                      title="Download file PowerPoint (.pptx)"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      {exportingId === r.id ? '...' : 'PPTX'}
+                    </button>
                     <button className="btn btn-ghost btn-sm" onClick={() => openEdit(r)}>Edit</button>
                     {user && ['owner', 'admin'].includes(user.role) && ['submitted', 'needs_revision'].includes(r.status) && (
                       <button className="btn btn-ghost btn-sm" style={{ color: '#10B981' }} onClick={() => openReviewModal(r)}>Review ✓</button>
@@ -832,6 +899,24 @@ export default function WeeklyReportPage() {
             </div>
           </div>
         </div>
+      )}
+      {presentingReport && (
+        <ReportDeckModal
+          mode="weekly"
+          report={presentingReport}
+          canReview={Boolean(user && ['owner', 'admin'].includes(user.role) && presentingReport.status !== 'draft')}
+          onClose={() => setPresentingReport(null)}
+          onEdit={() => {
+            const target = presentingReport;
+            setPresentingReport(null);
+            openEdit(target);
+          }}
+          onReview={() => {
+            const target = presentingReport;
+            setPresentingReport(null);
+            openReviewModal(target);
+          }}
+        />
       )}
       {toast && <div className="toast toast-success">{toast}</div>}
     </div>
