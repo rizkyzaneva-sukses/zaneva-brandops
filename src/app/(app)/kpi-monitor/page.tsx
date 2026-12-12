@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, Suspense } from 'react';
+import { useState, useEffect, useRef, Suspense, type MouseEvent } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
   getCurrentWeek,
@@ -123,6 +123,8 @@ function KpiMonitorContent() {
   const [pageTab, setPageTab] = useState<'monitor' | 'trend'>('monitor');
   const [kpis, setKpis] = useState<KpiData[]>([]);
   const [loading, setLoading] = useState(false);
+  const [exportingCsv, setExportingCsv] = useState(false);
+  const lastExportAtRef = useRef<number>(0);
   const [hasWeeklyReport, setHasWeeklyReport] = useState(false);
   const weekOptions = getWeekOptions(6);
   const [selectedWeekLabel, setSelectedWeekLabel] = useState<string>(weekOptions[0]?.week_label || '');
@@ -208,7 +210,13 @@ function KpiMonitorContent() {
     return `"${s.replace(/"/g, '""')}"`;
   }
 
-  function exportCSV() {
+  function exportCSV(e?: MouseEvent<HTMLButtonElement>) {
+    e?.currentTarget?.blur();
+    const now = Date.now();
+    if (exportingCsv || now - lastExportAtRef.current < 1500) return;
+    lastExportAtRef.current = now;
+    setExportingCsv(true);
+
     const rows = [['KPI', 'Layer', 'Target', 'Aktual', 'Pencapaian (%)', 'Score Efektif (%)', 'Status']];
     evaluatedKpis.forEach(({ kpi, metricCategory, unitType, evaluation }) => {
       const targetStr = kpi.target_value > 0 ? formatMetricValue(kpi.target_value, unitType, kpi.kpi_name) : '—';
@@ -233,6 +241,7 @@ function KpiMonitorContent() {
     a.download = `KPI_${selectedBrand}_${week.week_label.replace(/\s/g, '_')}.csv`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setTimeout(() => setExportingCsv(false), 1500);
   }
 
   const TREND_COLORS = ['#F59E0B', '#10B981', '#3B82F6', '#EF4444', '#8B5CF6', '#EC4899', '#06B6D4', '#84CC16'];
@@ -292,7 +301,17 @@ function KpiMonitorContent() {
                 ))}
               </div>
 
-              <button className="btn btn-secondary btn-sm" onClick={exportCSV}>⬇ Export CSV</button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={(e) => exportCSV(e)}
+                onKeyDown={(e) => {
+                  if (e.repeat) e.preventDefault();
+                }}
+                disabled={exportingCsv}
+              >
+                {exportingCsv ? '⏳ Mengunduh...' : '⬇ Export CSV'}
+              </button>
             </>
           )}
         </div>

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { format } from 'date-fns';
 import { id as idLocale } from 'date-fns/locale';
@@ -416,6 +416,8 @@ export default function MonthlyRekapWorkspace(props?: MonthlyRekapWorkspaceProps
 
   const [data, setData] = useState<MonthlyRekapResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [exportingCsv, setExportingCsv] = useState<boolean>(false);
+  const lastExportAtRef = useRef<number>(0);
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -618,8 +620,14 @@ export default function MonthlyRekapWorkspace(props?: MonthlyRekapWorkspaceProps
     }
   }
 
-  function handleExportCsv() {
+  function handleExportCsv(e?: React.MouseEvent<HTMLButtonElement>) {
+    e?.currentTarget?.blur();
     if (!data) return;
+    const now = Date.now();
+    if (exportingCsv || now - lastExportAtRef.current < 1500) return;
+    lastExportAtRef.current = now;
+    setExportingCsv(true);
+
     const brandSlug = (data.meta.brand_name || 'Brand').replace(/[^a-zA-Z0-9_-]+/g, '_');
     let filename = `Rekap_${brandSlug}_${selectedMonth}.csv`;
     let lines: string[][] = [];
@@ -701,6 +709,7 @@ export default function MonthlyRekapWorkspace(props?: MonthlyRekapWorkspaceProps
     a.click();
     a.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    window.setTimeout(() => setExportingCsv(false), 1500);
     showToast('success', `File ${filename} berhasil diunduh.`);
   }
 
@@ -953,12 +962,15 @@ export default function MonthlyRekapWorkspace(props?: MonthlyRekapWorkspaceProps
               )}
               <button
                 type="button"
-                onClick={handleExportCsv}
-                disabled={!data}
+                onClick={(e) => handleExportCsv(e)}
+                onKeyDown={(e) => {
+                  if (e.repeat) e.preventDefault();
+                }}
+                disabled={!data || exportingCsv}
                 className="btn btn-secondary btn-sm text-neutral-800 dark:text-neutral-100"
               >
                 <Download className="w-3.5 h-3.5" />
-                Export CSV
+                {exportingCsv ? 'Mengunduh...' : 'Export CSV'}
               </button>
               <button
                 type="button"
@@ -1019,12 +1031,15 @@ export default function MonthlyRekapWorkspace(props?: MonthlyRekapWorkspaceProps
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={handleExportCsv}
-                    disabled={!data}
+                    onClick={(e) => handleExportCsv(e)}
+                    onKeyDown={(e) => {
+                      if (e.repeat) e.preventDefault();
+                    }}
+                    disabled={!data || exportingCsv}
                     className="btn btn-secondary btn-sm"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    Export CSV
+                    {exportingCsv ? 'Mengunduh...' : 'Export CSV'}
                   </button>
                   <button
                     type="button"

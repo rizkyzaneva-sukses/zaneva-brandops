@@ -5,196 +5,206 @@ import { ROLE_LABELS } from '@/lib/utils';
 
 const GUIDES: Record<string, { title: string; color: string; sections: { heading: string; content: string }[] }> = {
   all: {
-    title: '🚀 Panduan Umum BrandOps — Dari Set Target 2027 sampai Eksekusi',
+    title: '🚀 Panduan Umum BrandOps v4 (Fase 1 & Action Plan 2027)',
     color: 'var(--gold)',
     sections: [
       {
-        heading: 'Apa itu ZANEVA BrandOps?',
+        heading: 'Siapa Mengisi Apa? (Staf Tetap Buat Laporan Harian & H-1 WRM)',
         content:
-          'BrandOps adalah sistem kendali operasional & KPI ZANEVA Holding dari awal tahun sampai akhir tahun:\nTarget Tahunan (custom % per bulan) → Auto-Cascade 48 periode minggu → Input Harian (Sprint Sore) → Kawal Live (Monitor & Pace) → Presentasi WRM & MRM (Slide 16:9 + .pptx) → Eksekusi Action Tracker → Evaluasi YTD & Proyeksi Akhir Tahun.\n\nTujuannya memastikan setiap angka Action Plan 2027 benar-benar dikawal tiap minggu, bukan cuma ditulis sekali lalu dilupakan.',
+          'Ya — pengisi utama laporan harian dan kontributor fakta operasional di lapangan TETAP Staf masing-masing divisi. Upgrade Fase 1 justru mencegah pekerjaan menumpuk di Brand Manager (BM):\n• Staf (Creative, PR, Marketplace, R&D): Wajib isi Daily Sprint Pagi (< 09:30 WIB) & Sore (< 18:00 WIB) + Daily KPI Log divisinya. Pada H-1 WRM (setelah reminder 15:00 WIB), staf masuk ke Weekly Report untuk mengisi Root Cause (#Analisis / #Dugaan) & Usulan Action Plan divisinya, update status Project di Rekap KPI Bulanan, dan melampirkan Bukti Selesai (link/foto) di Action Tracker. Staf TIDAK bisa mengubah Target Bulanan, OKR, Master KPI, atau men-submit WRM.\n• Brand Manager (BM): Tetap isi Sprint Pagi/Sore (Omzet channel, ROAS, Campaign), mengatur Target Bulanan & OKR brand-nya, cek Mid-Week Pace (< 66,7%), lalu pada WRM cukup kurasi kontribusi H-1 staf, klik "✓ Sahkan" pada usulan action tim, kelola Carry-Over (Langkah Lanjutan), dan Submit WRM & MRM.\n• Owner / Admin: Memantau kondisi 4 brand dalam 5 detik via TV Mode (/tv-mode), menerima PDF margin sempit via Telegram (Alarm Hari ke-4 Kamis 13:00 & CEO Weekly Summary Senin 08:00), memimpin rapat Slide 16:9 + Keputusan Meeting live, mengatur Master KPI 3-Layer, Notifikasi & Jadwal, Override Target KPI, serta Arsip Tahun.',
       },
       {
-        heading: 'Alur Resmi End-to-End (Yang Dipakai di App)',
+        heading: 'Alur Resmi End-to-End (Dari Set Target sampai Akhir Tahun)',
         content:
-          '1. Awal Tahun (Owner): Menu Target Tahunan → atur porsi % per bulan (Jan–Des, bebas atur S1 vs S2) → isi target setahun → centang Auto-Cascade ke 48 periode mingguan.\n2. Harian Pagi (< 09:25): Seluruh tim isi Daily Sprint → tab Pagi (rencana & hambatan).\n3. Harian Sore (< 18:00): Seluruh tim isi Daily Sprint → tab Sore + Daily KPI Log angka aktual (lupa kemarin? tersedia Input Susulan max H-2).\n4. Tengah Minggu (Rabu/Kamis): BM buka Monitor KPI (Live) → cek kolom Pace & Required Daily untuk koreksi cepat.\n5. Akhir Minggu (Jumat): BM susun Weekly Report (WRM) → Load Data Otomatis → isi Usulan Tim (Action Items) & narasi poin (Bullet/Numbering) → Submit (Monitor otomatis FROZEN).\n6. Rapat Senin (WRM): Owner buka Portfolio → klik Detail brand merah → buka Weekly Report → klik Presentasi (Slide 16:9) → tekan F (Fullscreen) → tambah Keputusan Meeting live di Slide 5 → klik Review Owner (+ catatan/revisi).\n7. Awal Bulan (MRM): BM buat Monthly Report → Auto-aggregate 4/4 Weekly Report → isi Analisis Bulanan (poin Bullet/Numbering) + Usulan Action Bulanan → Submit → Presentasi MRM (5 Slide + Download .pptx).\n8. Kawal Harian & Tahunan: Semua komitmen WRM & MRM terkumpul di Action Tracker; akumulasi bulanan tampil di Target Tahunan → Dashboard YTD & Proyeksi.',
+          '1. Awal Tahun (Owner / BM): Menu Target Tahunan → atur porsi % per bulan (Jan–Des, bebas atur S1 vs S2) → isi target setahun → centang Auto-Cascade ke 48 periode mingguan.\n2. Harian Pagi (< 09:30 WIB default): Seluruh tim isi Daily Sprint → tab Pagi. Sistem mengirim colekan ke grup/DM KHUSUS untuk staf yang belum submit hari itu (tidak spam staf yang sudah isi ataupun CEO).\n3. Harian Sore (< 18:00 WIB): Seluruh tim isi Daily Sprint → tab Sore + Daily KPI Log (validasi angka bulat INTEGER otomatis menolak kesalahan ketik Rupiah di kolom Order/Upload; tersedia Input Susulan max H-2).\n4. Tengah Minggu (Default Kamis 13:00 WIB): Sistem mengirim Alarm Hari ke-4 berbentuk 1 kalimat + PDF margin sempit Telegram untuk KPI yang realisasinya masih < 66,7% (4/6 hari kerja) dari target mingguan.\n5. H-1 Sore Sebelum WRM (Default 15:00 WIB per Brand): Reminder H-1 dikirim khusus ke tim brand terkait. Staf mengisi Root Cause (#Analisis / #Dugaan) & Usulan Action Plan divisinya di Weekly Report; BM kemudian mengkurasi, mengesahkan (✓ Sahkan), melengkapi Highlights/Lowlights & Eskalasi, lalu Submit (Monitor KPI otomatis FROZEN).\n6. Hari Rapat WRM (Per Jadwal Brand): Owner buka Portfolio / TV Mode → masuk Weekly Report → Presentasi (Slide 16:9, tekan F) → tambah Keputusan Meeting live di Slide 5 → Review Owner (+ catatan/revisi) → Download .pptx.\n7. Senin 08:00 WIB (Weekly CEO Summary): Owner menerima 1 kalimat + PDF margin sempit rekap 4 brand minggu lalu (KPI Merah, Action Plan Carry-Over, & Daftar Eskalasi).\n8. Awal Bulan (3-Layer Rekap, MRM & YTD): Buka Rekap KPI Bulanan (KPI Utama, Daily Activity, OKR & Project) → buat Monthly Report (Auto-aggregate 4/4 WRM) → Presentasi MRM (.pptx) → pantau Dashboard YTD & YoY di Target Tahunan.',
       },
       {
-        heading: 'Sistem Periode 4 Minggu per Bulan (48 Periode / Tahun)',
+        heading: 'Sistem 3-Layer KPI (Rekap KPI Bulanan)',
         content:
-          'Setiap bulan selalu dibagi tepat 4 periode tetap (bukan ISO week):\n• P1: tanggal 1 – 7\n• P2: tanggal 8 – 14\n• P3: tanggal 15 – 21\n• P4: tanggal 22 – akhir bulan\n\nDengan pola ini, 1 tahun = tepat 48 periode rapi tanpa minggu terbelah di antara dua bulan.',
+          'Agar halaman rekap bersih tanpa 0% merah palsu, seluruh metrik dibagi menjadi 3 Layer di menu Rekap KPI Bulanan (serta terhubung ke tab Rekap 3-Layer di Monthly Report):\n• Layer 1 — KPI Bulanan (KPI_UTAMA & INFO_ONLY): Berisi ~11 KPI inti per brand (GMV, Omzet channel, Total Order, ROAS, ACOS, metrik Medsos inti, serta Total Konten Publish yang otomatis menjumlahkan seluruh upload harian dari Daily Sprint). Metrik INFO_ONLY (seperti Spend Iklan Marketplace) tampil sebagai angka referensi TANPA bar merah/hijau & TANPA skor %. Jika Target Bulanan = 0/kosong, tampil badge netral "Target Belum Diisi" (bukan 0% merah).\n• Layer 2 — Daily Activity (DAILY_ACTIVITY): Menampilkan realisasi harian/P1–P4 dari Daily Sprint (Editing Feeds/Video/Story, rincian Upload Reels/Feed/Story/TikTok/Shopee Video, Follow-up Dilakukan) TANPA kolom target & TANPA skor %.\n• Layer 3 — OKR & Project: OKR kuartalan (Q1–Q4) untuk misi terobosan/metrik merah + tracker Project berjangka (To Do, In Progress, Done) lengkap dengan Owner & Deadline.',
       },
       {
-        heading: 'Live vs Frozen & Effective Score (Penting)',
+        heading: 'Arah Skor, Periode 4 Minggu/Bulan & Live vs Frozen',
         content:
-          '• Live: belum ada Weekly Report submitted → Monitor KPI menghitung real-time dari Daily Sprint Sore.\n• Frozen: Weekly Report status submitted/reviewed → Monitor KPI terkunci memakai angka resmi WR (toggle "Hari Ini" tetap live 1 hari).\n• Effective Score: KPI higher-is-better (Omzet, ROAS, Order) makin tinggi makin hijau; KPI lower-is-better (Iklan Spend) over budget = merah.\n• Pace: membandingkan % aktual vs % hari berjalan + menghitung otomatis butuh Rp X/hari di sisa minggu.',
+          '• Arah Skor: HIGHER_IS_BETTER (Omzet, Order, ROAS, Followers — makin tinggi makin hijau), LOWER_IS_BETTER (ACOS %, Rasio Batal %, Retur % — hijau jika Aktual <= Target, merah jika Aktual > Target), NO_SCORE (INFO_ONLY seperti Spend Iklan & DAILY_ACTIVITY).\n• Periode 4 Minggu/Bulan: P1 (tgl 1–7), P2 (8–14), P3 (15–21), P4 (22–akhir bulan) — tepat 48 periode/tahun (W1–W48 untuk 2026, W49–W96 untuk 2027) tanpa minggu terbelah dua bulan.\n• Live vs Frozen: Sebelum WR submit, Monitor KPI menghitung Live dari Daily Sprint Sore. Setelah WR submitted/reviewed, Monitor terkunci Frozen memakai angka resmi WR (Owner tetap bisa klik Minta Revisi jika ada koreksi).',
       },
       {
         heading: 'Daily Sprint vs Laporan Harian (Jangan Tertukar)',
         content:
-          '• Daily Sprint: WAJIB tiap hari (5–10 menit). Angka di Daily KPI Log Sore otomatis masuk ke Monitor KPI & Weekly Report.\n• Laporan Harian: OPSIONAL — hanya dipakai jika ada dokumentasi panjang/detail per divisi (uji sampel R&D, brief campaign Creative, kronologi banding Marketplace, rekap deal KOL PR) agar tidak tenggelam di chat WA.',
+          '• Daily Sprint (WAJIB harian): Sumber kepatuhan tim, Telegram Morning Brief, Daily Activity, dan angka Daily KPI Log ke Monitor KPI / Rekap 3-Layer / WRM / MRM / TV Mode.\n• Laporan Harian (OPSIONAL): Arsip catatan panjang/detail per divisi (uji sampel R&D, brief campaign Creative, kronologi marketplace, catatan PR) yang tidak masuk perhitungan skor KPI.',
       },
       {
-        heading: 'Telegram Otomatis',
+        heading: 'Notifikasi Otomatis (Telegram PDF + Lonceng In-App)',
         content:
-          '• Reminder Sprint Pagi/Sore otomatis ke grup & DM PIC (daftar PIC dinamis & hari aktif Sen–Sab diatur di Pengaturan → Telegram).\n• Rekap Weekly KPI otomatis tiap Senin pagi (otomatis mengambil periode yang baru selesai & memakai effective score).',
+          '• Semua hari & jam jadwal (colekan 09:30, Alarm Hari ke-4 Kamis 13:00, Reminder H-1 WRM 15:00 per brand, Weekly Summary CEO Senin 08:00) dinamis diatur di menu Notifikasi & Jadwal oleh Owner/Admin.\n• Setiap alarm mingguan & eskalasi juga masuk ke Lonceng Notifikasi In-App di header atas aplikasi.',
       },
     ],
   },
   plan2027: {
     title: '🏆 Playbook Action Plan 2027 (Dari Set Target sampai Akhir Tahun)',
-    color: '#D7AF7C',
+    color: 'var(--gold)',
     sections: [
       {
-        heading: 'Fase 0 — Persiapan Sebelum Januari 2027 (Owner)',
+        heading: 'Fase 0 — Persiapan & Arsip Data 2026 (Owner / Admin)',
         content:
-          '1. Buka Pengaturan → Brand: pastikan semua brand aktif 2027 sudah rapi.\n2. Buka Pengaturan → Tim: pastikan semua anggota tim aktif, role tepat, dan terikat ke brand masing-masing.\n3. Buka Pengaturan → KPI Config: cek daftar KPI aktif per brand, pastikan Role Sumber benar, urutan rapi, dan Iklan Spend ditandai Lower is Better.\n4. Buka Pengaturan → Pertanyaan Sprint: sesuaikan pertanyaan Pagi/Sore per role jika dibutuhkan.\n5. Buka Pengaturan → Telegram: atur Bot, Chat ID, Topic Daily/Weekly, daftar PIC pengingat, dan Hari Aktif (default Sen–Sab, skip Minggu).',
+          '1. Pengaturan → Sistem (Owner): Sebelum masuk 2027, klik "Arsipkan 2026" & unduh "Backup JSON 2026". Data 2026 terkunci Read-Only agar tidak mengotori daftar WRM/MRM/Action Tracker 2027, namun tetap utuh 100% untuk Presentasi, Download .pptx, dan pembanding YoY.\n2. Pengaturan → Brand: Aktifkan brand, lalu klik Edit pada tiap brand untuk mengatur Hari WRM, Jam WRM, Jam Reminder H-1 (default 15:00 WIB), & Telegram Chat/Topic ID khusus brand tersebut.\n3. Pengaturan → Tim: Pastikan akun, role, brand, serta Telegram Chat ID tiap anggota terisi agar DM colekan 09:30 & reminder H-1 tepat sasaran.\n4. Pengaturan → KPI Config & Sistem: Owner bebas "+ Tambah Master KPI" baru dan assign ke Brand/Role mana saja (tentukan Layer KPI Utama/Daily Activity/OKR/Project/Info Referensi, Unit Type, Scoring Direction, & Aggregate Target Code). Klik "🧹 Klasifikasi 3-Layer & Gabung Duplikat" di tab Sistem bila masih ada metrik duplikat (misal Upload Tiktok).\n5. Menu Notifikasi & Jadwal: Atur jam colekan Morning Brief (09:30), Alarm Pace Hari ke-4 (Kamis 13:00, batas 66,7%), Weekly Summary CEO (Senin 08:00), dan penerima Chat ID CEO.',
       },
       {
-        heading: 'Fase 1 — Set Target Tahunan 2027 & Custom % S1/S2 (Menu Target Tahunan)',
+        heading: 'Fase 1 — Set Target Tahunan 2027 & Custom % S1/S2 (Owner / BM)',
         content:
-          '1. Buka menu Target Tahunan → pilih Brand & Tahun 2027 → masuk tab "Atur Target Tahunan & Cascade".\n2. Step 1 (Atur Porsi % per Bulan): ketik langsung % masing-masing bulan Jan–Des sesuai pola bisnis (misal Semester 1 lebih ringan & Semester 2 lebih besar beberapa kali lipat). Cek badge Semester 1 %, Semester 2 %, dan pastikan Total = 100% (atau klik Normalisasi ke 100%).\n3. Step 2 (Input Target Setahun): isi angka target 1 tahun tiap KPI (Total GMV harus sama dengan jumlah sub-omzet channel). Klik "Terapkan % ke Semua KPI SUM". Untuk KPI rata-rata (ROAS/Rating), target tiap bulan & minggu otomatis tetap sama.\n4. Centang "Otomatis generate Target Mingguan" → pilih "Seluruh 48 periode (Jan–Des 2027)" → klik Simpan.\n5. Hasilnya: 12 target bulanan & 48 target mingguan 2027 langsung terbentuk otomatis di seluruh sistem!',
+          '1. Buka menu Target Tahunan → pilih Brand & Tahun 2027 → masuk tab "Atur Target Tahunan & Cascade". (BM bisa atur untuk brand sendiri; Owner/Admin bisa semua brand).\n2. Step 1 (Atur Porsi % per Bulan): ketik langsung % Jan–Des sesuai pola historis (misal Semester 1 lebih ringan & Semester 2 lebih besar beberapa kali lipat). Cek badge Semester 1 %, Semester 2 %, & pastikan Total = 100%.\n3. Step 2 (Input Target Setahun): isi angka target 1 tahun tiap KPI (format pemisah ribuan Rp otomatis). Klik "Terapkan % ke Semua KPI SUM". KPI AVG (ROAS/ACOS/Rating) otomatis seragam per bulan & minggu.\n4. Centang Auto-Cascade → pilih "Seluruh 48 periode (Jan–Des 2027)" → Simpan.',
       },
       {
-        heading: 'Fase 2 — Penyesuaian Khusus Mingguan (Menu Target KPI)',
+        heading: 'Fase 2 — Penyesuaian Khusus Mingguan & OKR Kuartalan',
         content:
-          'Jika ada minggu promo khusus (tanggal kembar, payday, Ramadhan, Harbolnas), buka menu Target KPI → pilih periode hingga +4 minggu ke depan → sesuaikan angka target minggu tersebut (format pemisah ribuan Rp otomatis) → Simpan.',
+          '• Penyesuaian Minggu Promo (Menu Target KPI — Owner/Admin): Untuk minggu tanggal kembar, payday, Ramadhan, atau Harbolnas, buka Target KPI (tersedia hingga +4 periode ke depan) dan sesuaikan angka target minggu tersebut.\n• Misi Terobosan 90 Hari (Menu Rekap KPI Bulanan → tab OKR & Project): BM/Owner menambahkan OKR Q1–Q4 untuk metrik yang butuh dorongan khusus (misal Affiliator Baru, SKU Release, Konten Signature) serta Project berjangka (misal Photoshoot / Campaign).',
       },
       {
-        heading: 'Fase 3 — Eksekusi & Kawal Mingguan (Sepanjang 48 Periode 2027)',
+        heading: 'Fase 3 — Eksekusi Mingguan & TV Mode (48 Periode 2027)',
         content:
-          '• Senin–Sabtu: tim disiplin Sprint Pagi (<09:25) & Sore (<18:00). Lupa kemarin? pakai dropdown Input Susulan H-1/H-2.\n• Rabu (Hari ke-4): BM cek kolom Pace di Monitor KPI (Live) → jika Behind Pace, lakukan taktik kejar hari itu juga.\n• Jumat Sore: BM buat Weekly Report → Load Otomatis → isi poin Bullet/Numbering + Usulan Tim (Action Items) → Submit.\n• Senin Pagi (WRM 30 Menit): Owner buka Portfolio → klik Presentasi (Slide 16:9, tekan F) → bahas KPI & Root Cause → klik "+ Tambah Keputusan Meeting" live di Slide 5 → klik Review Owner (Approved / Minta Revisi + Catatan) → opsional Download .pptx.',
+          '• Senin–Sabtu Pagi (<09:30): Tim wajib Daily Sprint Pagi. Jam 09:30 bot Telegram & Lonceng mencolek khusus staf yang belum isi.\n• Senin–Sabtu Sore (<18:00): Tim isi Daily Sprint Sore + Daily KPI Log. Upload konten harian otomatis dijumlahkan ke "Total Konten Publish". Lupa kemarin? Gunakan Susulan max H-2.\n• Hari ke-4 / Kamis (13:00): Bot mengirim PDF Alarm Pace ke Owner & BM untuk KPI < 66,7% agar sempat dikejar di sisa 2 hari kerja.\n• H-1 Sore (15:00 per Brand): Staf mengisi Root Cause (#Analisis/#Dugaan) & Usulan Action Plan divisinya di Weekly Report. BM mengkurasi, klik "✓ Sahkan", dan Submit.\n• Hari Rapat WRM: Owner pantau TV Mode (/tv-mode) → buka Presentasi Slide 16:9 → tambah Keputusan Meeting live → Review Owner → Download .pptx.\n• Senin 08:00: Owner menerima PDF Weekly Summary 4 brand di Telegram.',
       },
       {
-        heading: 'Fase 4 — Evaluasi Bulanan & Catch-Up Tahunan (12 Kali di 2027)',
+        heading: 'Fase 4 — Evaluasi Bulanan 3-Layer, MRM & Catch-Up YTD',
         content:
-          '• Tgl 1–2 bulan berikutnya: BM buat Monthly Report → Auto-aggregate 4/4 Weekly Report → isi poin Bullet/Numbering (Keberhasilan, Kendala & Pelajaran, Insight Kompetitor, Rencana Strategis) + Usulan Action Bulanan → Submit.\n• Tgl 3–5 (MRM): Owner & BM buka Mode Presentasi MRM (5 Slide 16:9) → tambah Keputusan Meeting live di Slide 5 → Review Owner → Download .pptx untuk arsip.\n• Cek Dashboard YTD (Menu Target Tahunan): bandingkan Realisasi YTD vs Target YTD dan lihat Proyeksi Akhir Tahun (Run-Rate). Jika YTD minus, buka tab Atur Target → klik Rincian 12 Bln → distribusikan defisit ke bulan-bulan tersisa → Simpan + Cascade mode "Bulan berjalan s/d Des 2027" (aman tidak menimpa bulan lalu).',
+          '• Tgl 1–2 bulan berikutnya: Cek Rekap KPI Bulanan 3-Layer (KPI Bulanan, Daily Activity, OKR & Project) → buat Monthly Report (Auto-aggregate 4/4 WRM) → Submit.\n• Tgl 3–5 (MRM): Presentasi MRM Slide 16:9 → tambah Keputusan Meeting live → Review Owner → Download .pptx.\n• Cek Dashboard YTD & YoY (Menu Target Tahunan): Pantau Realisasi YTD vs Target YTD, pembanding YoY tahun lalu, & Proyeksi Akhir Tahun (Run-Rate). Jika YTD defisit, realokasi target sisa bulan melalui Rincian 12 Bln → Cascade mode "Bulan berjalan s/d Des 2027".',
       },
     ],
   },
   reporting: {
-    title: '📊 Playbook WRM, MRM, Slide PPT & Action Tracker',
-    color: '#38BDF8',
+    title: '📊 Playbook WRM Kolaboratif, Anti-Bocor, MRM & PPT',
+    color: 'var(--blue)',
     sections: [
       {
-        heading: 'Hierarki Data (Satu Sumber Kebenaran)',
+        heading: 'WRM Kolaboratif H-1 (Tidak Menumpuk di Brand Manager)',
         content:
-          'Target Tahunan (48 periode)\n  ↓\nDaily Sprint Sore (angka harian)\n  → Monitor KPI Live (pace & early warning)\n  → Weekly Report Submit (FREEZE + Slide WRM 5 halaman + .pptx)\n  → Monthly Report Auto-Aggregate (Scorecard bulanan + Slide MRM 5 halaman + .pptx)\n  → Dashboard YTD & Proyeksi Akhir Tahun\n  → Action Tracker (semua komitmen WRM & MRM lintas brand)',
+          '1. Pada H-1 sebelum hari WRM brand (default 15:00 WIB), sistem mengirim pengingat ke grup brand & staf.\n2. Staf divisi (Creative, PR, Admin Marketplace, R&D) membuka menu Weekly Report → pilih periode berjalan → melihat ringkasan KPI (read-only) lalu mengisi bagian "Kontribusi Divisi Saya (H-1 WRM)": Root Cause divisinya + Usulan Action Plan divisinya.\n3. Brand Manager membuka Weekly Report → melihat kotak "Kontribusi Tim Masuk (H-1 WRM)" (klik "Refresh Kontribusi" bila perlu) → usulan action staf otomatis tersinkron ke daftar Action Plan. BM tinggal review, klik "✓ Sahkan" untuk aksi yang disetujui, lengkapi Highlights/Lowlights & Eskalasi, lalu klik Submit.',
       },
       {
-        heading: 'Alur 2 Tahap Action Plan (Usulan Tim vs Keputusan Meeting)',
+        heading: '4 Aturan Baku Action Plan Anti-Bocor (WRM, MRM & Action Tracker)',
         content:
-          '• Tahap 1 — Sebelum Rapat (Usulan Tim): BM wajib mengisi dulu usulan action mereka di form WRM/MRM agar datang ke rapat membawa solusi.\n• Tahap 2 — Saat Rapat (Keputusan Meeting): Di dalam Mode Presentasi Slide 5, Owner & BM bisa klik "+ Tambah Keputusan Meeting" secara LIVE (isi Aksi, PIC, Deadline) dan langsung ubah status 1-klik.\n• Semua item otomatis muncul di menu Action Tracker dengan label WRM/MRM serta badge Usulan Tim vs Keputusan Meeting, plus tercetak di file .pptx.',
+          '1. Tag #Analisis vs #Dugaan Wajib: Setiap poin Root Cause wajib ditandai "#Analisis" (berbasis fakta data/angka) atau "#Dugaan" (masih berupa hipotesis yang perlu dibuktikan).\n2. Deadline Awal Terkunci (🔒): Tanggal deadline pertama yang disimpan terkunci permanen sebagai Deadline Awal agar tidak diam-diam diundur. Jika terpaksa mundur, isi kolom terpisah "Deadline Revisi".\n3. Wajib Bukti Selesai untuk Status Done: Sistem akan MENOLAK perubahan status ke Done jika kolom "Bukti Selesai" (Link dokumen/drive atau Upload Foto/PDF maks. 2MB) masih kosong.\n4. Auto Carry-Over & Langkah Lanjutan: Action Plan yang melewati deadline otomatis ditandai "Carry-Over" di Action Tracker & WRM berikutnya, dan wajib dipilih "Langkah Lanjutan": Lanjut | Tunda | Batalkan | Eskalasi H+1 (opsi Eskalasi H+1 langsung memicu notifikasi In-App ke Owner).',
       },
       {
-        heading: 'Tips Input Poin agar Slide PPT Rapi',
+        heading: 'Mode Presentasi Slide 16:9 & Download .pptx (3-Layer Aware)',
         content:
-          '• Gunakan editor Bullet / Angka pada setiap kotak narasi (tekan Enter untuk poin baru).\n• Tulis 1 poin = 1 gagasan singkat (fakta + angka/penyebab), bukan paragraf panjang.\n• Di Mode Presentasi Slide 16:9: gunakan panah ← / → untuk pindah slide, tekan F untuk Fullscreen, dan klik "Download .pptx" jika ingin file PowerPoint asli.',
+          '• Gunakan editor Bullet / Numbering di setiap kotak narasi (tekan Enter untuk poin baru; 1 poin = 1 gagasan padat).\n• Di toolbar WRM/MRM, klik "Presentasi" untuk membuka Slide Deck 16:9 (tekan F untuk Fullscreen, ← / → pindah slide). Di Slide 5, Owner & BM bisa klik "+ Tambah Keputusan Meeting" secara LIVE.\n• Klik "Download .pptx" untuk file PowerPoint asli. Di Slide 2 (.pptx & Deck), metrik INFO_ONLY (Spend Iklan) tampil rapi tanpa warna merah/hijau palsu, dan KPI tanpa target menampilkan badge netral "Target Belum Diisi".',
       },
       {
         heading: 'Checklist Kualitas WRM & MRM',
         content:
-          '☐ WRM: Load otomatis dijalankan & angka cocok Monitor sebelum freeze\n☐ WRM: Action minggu lalu sudah di-update statusnya di Action Tracker\n☐ WRM: Jika ada KPI < 70% → Root Cause + minimal 1 Action Item (judul + PIC)\n☐ WRM: Disubmit (bukan draft) sebelum rapat Senin\n☐ MRM: Minimal 4/4 Weekly Report bulan tersebut berstatus submitted/reviewed\n☐ MRM: Narasi Bullet/Numbering rapi + Keputusan MRM masuk Action Tracker\n☐ Owner klik Review (+ Catatan Arahan atau Minta Revisi)',
-      },
-    ],
-  },
-  brand_manager: {
-    title: '🎯 Panduan Brand Manager — Operasional & Presentasi',
-    color: '#F59E0B',
-    sections: [
-      {
-        heading: 'Rutinitas Harian (15 Menit)',
-        content:
-          '1. Sprint Pagi (<09:25): top 3 prioritas brand & hambatan.\n2. Siang: buka menu Action Tracker → pastikan komitmen tim jalan & bantu buka hambatan.\n3. Sprint Sore (<18:00): isi Daily KPI Log (Omzet Shopee/TikTok/Lainnya, ROAS, Campaign Aktif — format Rp otomatis). Jika lupa kemarin, pakai dropdown Susulan H-1/H-2.\n4. Rabu / Hari ke-4: buka Monitor KPI (Live) → cek kolom Pace. Jika Behind Pace, jalankan aksi koreksi hari itu juga.',
-      },
-      {
-        heading: 'Menyiapkan WRM (Jumat Sore)',
-        content:
-          '1. Buka Weekly Report → pilih Brand & periode → klik Load Data Otomatis.\n2. Cek kecocokan angka dengan Monitor KPI.\n3. Step 4 (Action Items): isi Usulan Tim (maks. 3 aksi konkret dengan PIC + deadline).\n4. Step 5 (Narasi): isi poin singkat pakai Bullet/Angka (Highlights, Lowlights, Root Cause, Action Plan, Eskalasi).\n5. Klik Submit → Monitor KPI otomatis Frozen.\n6. Cek preview presentasi lewat tombol "Presentasi" sebelum rapat Senin. Jika Owner klik "Minta Revisi", baca banner Catatan Revisi di atas form, perbaiki, lalu Update.',
-      },
-      {
-        heading: 'Menyiapkan MRM (Tanggal 1–2 Awal Bulan)',
-        content:
-          '1. Pastikan 4 dari 4 Weekly Report bulan lalu sudah berstatus submitted/reviewed.\n2. Buka Monthly Report → pilih Brand & Bulan → klik Auto-aggregate dari Weekly Reports.\n3. Isi Step 3 (Keberhasilan, Kendala & Pelajaran Bulan Ini, Insight Kompetitor, Rencana Strategis) dalam format poin Bullet/Angka.\n4. Isi Step 4 (Usulan Action Plan Bulanan) → Submit → siap dipresentasikan di Mode Slide 16:9.',
+          '☐ Staf divisi sudah mengisi Root Cause (#Analisis/#Dugaan) & Usulan Action H-1\n☐ BM sudah klik "✓ Sahkan" pada Action Plan terpilih & menindaklanjuti item Carry-Over (Lanjut/Tunda/Batalkan/Eskalasi H+1)\n☐ Jika ada KPI utama merah (<70%), minimal ada 1 Root Cause + 1 Action Plan ber-PIC & Deadline\n☐ Action yang ditandai Done sudah melampirkan Bukti Selesai (Link atau Foto/PDF)\n☐ Status laporan sudah Submitted sebelum rapat + Owner klik Review Owner (+ Catatan/Revisi)',
       },
     ],
   },
   owner: {
-    title: '👑 Panduan Owner — Kendali Portfolio, Rapat & Target Tahunan',
-    color: '#D7AF7C',
+    title: '👑 Panduan Owner — TV Mode, PDF Telegram, Rapat & Sistem',
+    color: 'var(--gold)',
     sections: [
       {
-        heading: 'Harian (2 Menit)',
+        heading: 'Pantau Cepat 5 Detik (/tv-mode & Lonceng Notifikasi)',
         content:
-          '• Buka Dashboard → cek Status Board Tim per brand (siapa sudah/belum Sprint Pagi & Sore).\n• Pantau notifikasi Telegram harian untuk eskalasi cepat.',
+          '• Buka menu "TV Mode (Live)" (/tv-mode) di browser Smart TV atau tab khusus: Slide 1 merangkum Total GMV 4 brand vs target, Overall Score, & jumlah Action Open/Carry-Over; Slide 2–5 bergantian otomatis tiap 25 detik per brand (ZANEVA, Be.Syari, Oberbe, MUSWIM) menampilkan maks. 6 KPI Utama dengan sinyal Andon Hijau / Kuning / Merah.\n• Cek Lonceng Notifikasi di pojok kanan atas untuk melihat daftar "Eskalasi H+1", KPI tertinggal, & rekap harian tanpa harus di-spam saat Morning Brief.',
       },
       {
-        heading: 'Rapat WRM Senin (30 Menit per Brand)',
+        heading: 'Laporan Otomatis Telegram (Format PDF Margin Sempit)',
         content:
-          '1. Buka Portfolio (otomatis urut worst-first: brand paling merah di atas) → klik Detail untuk langsung masuk Monitor KPI brand tersebut.\n2. Buka Weekly Report → klik tombol "Presentasi" → tekan F (Fullscreen).\n3. Slide 1–2 (10 mnt): baca Overall Score, GMV, dan 2 KPI paling merah.\n4. Slide 3–4 (10 mnt): bedah Highlights/Lowlights, Root Cause, dan Eskalasi.\n5. Slide 5 (8 mnt): cek Usulan Tim, lalu klik "+ Tambah Keputusan Meeting" untuk memasukkan arahan tambahan Owner secara live (PIC + Deadline) & update status action.\n6. Closing (2 mnt): klik "Review Owner" di toolbar atas → pilih Approved (+ Catatan Arahan) atau Minta Revisi BM. Klik "Download .pptx" jika perlu arsip/share.',
+          '• Kamis 13:00 WIB (Alarm Hari ke-4 — bisa diubah di Notifikasi & Jadwal): Bot mengirim 1 kalimat ringkas + lampiran PDF margin sempit khusus KPI mingguan yang realisasinya masih < 66,7% (4/6 hari kerja).\n• Senin 08:00 WIB (Weekly Summary CEO — bisa diubah di UI): Bot mengirim 1 kalimat ringkas + PDF rekap 4 brand minggu lalu (KPI Merah, Action Plan Carry-Over, dan Daftar Eskalasi ke Owner).\n• Tersedia pula endpoint read-only AI Agent: GET /api/v1/ai-summary (header x-api-key) untuk ringkasan red_kpis, midweek_pace_alerts, missing_morning_brief_today, carry_over_actions, dan pending_escalations.',
       },
       {
-        heading: 'Evaluasi Bulanan & Kawal Target 2027 (Tgl 3–5)',
+        heading: 'Rapat WRM / MRM (Slide 16:9) & Kontrol Target/Sistem',
         content:
-          '1. Review MRM di Mode Presentasi (5 Slide) → tambah Keputusan MRM live → klik Review Owner.\n2. Buka menu Target Tahunan → Dashboard YTD & Proyeksi: cek Realisasi YTD vs Target YTD, Surplus/Defisit, dan Proyeksi Akhir Tahun (Run-Rate).\n3. Jika ada defisit YTD, masuk tab Atur Target Tahunan → buka Rincian 12 Bln → sesuaikan bulan tersisa → Simpan & Cascade (mode Bulan berjalan s/d Des).\n4. Cek menu Action Tracker lintas brand untuk memastikan tidak ada komitmen OVERDUE yang terbengkalai.',
+          '1. Buka Portfolio (urut worst-first) atau klik brand merah dari TV Mode → buka Weekly/Monthly Report → klik "Presentasi" (Fullscreen).\n2. Slide 1–4: Cek KPI utama, metrik INFO_ONLY Spend Iklan, & Root Cause bertag #Analisis vs #Dugaan dari divisi.\n3. Slide 5: Review Usulan Tim yang sudah disahkan BM, cek item Carry-Over, & tambah "+ Tambah Keputusan Meeting" secara live (PIC + Deadline Awal terkunci).\n4. Toolbar Atas: Klik "Review Owner" (Approved / Minta Revisi + Catatan) → Download .pptx bila perlu arsip.\n5. Kontrol Sistem: Kelola Master KPI 3-Layer & tombol "Klasifikasi 3-Layer & Gabung Duplikat" (Pengaturan → KPI Config / Sistem), jadwalkan seluruh alarm (Notifikasi & Jadwal), override minggu tertentu (Target KPI), & arsipkan tahun tutup buku (Arsip Tahun Read-Only + Backup JSON).',
       },
     ],
   },
-  creative: {
-    title: '🎨 Panduan Creative',
-    color: '#A855F7',
+  brand_manager: {
+    title: '🎯 Panduan Brand Manager — Orkestrator Brand & Kurator WRM',
+    color: 'var(--amber)',
     sections: [
       {
-        heading: 'Daily Sprint (Wajib Harian)',
+        heading: 'Rutinitas Harian & Mid-Week Pace (15 Menit)',
         content:
-          '• Pagi (<09:25): rencana konten hari ini, platform, deadline, dan hambatan.\n• Sore (<18:00): update status konten (selesai / in_progress / pending / cancel), win hari ini, dan blocking issue (brief, revisi, asset).\n• Lupa isi kemarin? Pilih dropdown tanggal Kemarin (H-1) / H-2 di halaman Daily Sprint.',
+          '• Sprint Pagi (<09:30 WIB): Isi 3 prioritas brand & buka blocker staf.\n• Sprint Sore (<18:00 WIB): Isi Daily KPI Log (Omzet Shopee, Omzet TikTok, Omzet Lainnya, ROAS, Campaign Aktif — pemisah ribuan Rp otomatis). Gunakan Susulan H-1/H-2 bila terlewat.\n• Kamis 13:00 WIB (Alarm Hari ke-4): Cek Monitor KPI (Live) & pesan PDF Alarm Pace jika ada KPI < 66,7% (4/6 hari kerja). Eksekusi koreksi di sisa 2 hari kerja minggu itu.',
       },
       {
-        heading: 'Laporan Harian (Opsional) & Kaitan ke WRM',
+        heading: 'WRM Kolaboratif H-1 (Tidak Ketik Sendirian Lagi)',
         content:
-          'Gunakan Laporan Harian hanya untuk menyimpan brief campaign besar atau bedah performa konten penting. Output & hambatan Creative akan masuk ke Highlights/Lowlights dan Action Items WRM bersama BM.',
-      },
-    ],
-  },
-  public_relation: {
-    title: '📢 Panduan Public Relation',
-    color: '#EC4899',
-    sections: [
-      {
-        heading: 'Daily Sprint & Daily Log PR (Wajib Harian)',
-        content:
-          '• Pagi (<09:25): daftar campaign & affiliator yang di-follow up hari ini.\n• Sore (<18:00): isi Daily KPI Log (Affiliator Aktif Posting, Affiliator Baru Direkrut, Follow-up Dilakukan).\n• Angka ini otomatis masuk ke Monitor KPI & WRM (SUM untuk Affiliator Baru, AVG untuk Affiliator Aktif).',
+          '1. Setelah reminder H-1 (15:00 WIB), pastikan setiap staf divisi mengisi Root Cause (#Analisis/#Dugaan) & Usulan Action Plan di Weekly Report.\n2. Buka Weekly Report → klik "Load Data Otomatis" & "Refresh Kontribusi" → cek kesesuaian angka dengan Monitor KPI.\n3. Di Step 4 (Action Items): Review usulan staf yang otomatis masuk, klik "✓ Sahkan" pada aksi yang disetujui, dan pastikan semua item Carry-Over diberi Langkah Lanjutan (Lanjut / Tunda / Batalkan / Eskalasi H+1).\n4. Lengkapi Highlights, Lowlights, & Eskalasi dalam format Bullet/Numbering → klik Submit (Monitor KPI menjadi FROZEN).',
       },
       {
-        heading: 'Tindak Lanjut WRM',
+        heading: 'Target Brand, Rekap 3-Layer, OKR & MRM',
         content:
-          'Jika target Affiliator Baru atau Aktif tertinggal di tengah minggu (Pace merah), siapkan daftar rekrutmen/follow-up sebagai Action Item dan selesaikan sebelum deadline di Action Tracker.',
+          '• Target Bulanan & Tahun Brand: BM dapat mengatur Target Tahunan/Bulanan untuk brand sendiri di menu Target Tahunan (khusus override mingguan /kpi-target tetap oleh Owner/Admin).\n• OKR & Project (/rekap-kpi): Tambah/kelola OKR kuartalan (Q1–Q4) & buat Project berjangka di tab OKR & Project.\n• Awal Bulan (Tgl 1–2): Tinjau Rekap KPI Bulanan 3-Layer (KPI Bulanan, Daily Activity, OKR & Project) → buat Monthly Report (Auto-aggregate 4/4 WRM) → Submit & presentasikan Slide 16:9.',
       },
     ],
   },
   admin_marketplace: {
-    title: '🛒 Panduan Admin Marketplace',
-    color: '#3B82F6',
+    title: '🛒 Panduan Admin Marketplace — Daily Log, ACOS & Kontribusi WRM',
+    color: 'var(--blue)',
     sections: [
       {
-        heading: 'Daily Sprint & Daily Log (Wajib Harian)',
+        heading: 'Daily Sprint Pagi & Sore (Wajib Harian)',
         content:
-          '• Pagi (<09:25): target order, status iklan aktif, promo/voucher, dan alert stok kritis.\n• Sore (<18:00): isi Daily KPI Log (Total Order, Order Selesai/Cancel, Iklan Spend, Revenue Iklan, ROAS Harian, SKU Terjual).\n• Lupa input kemarin? Pakai opsi Input Susulan H-1/H-2 supaya data mingguan tidak bolong.',
+          '• Pagi (<09:30 WIB): Fokus promo, iklan berjalan, dan alert stok kritis. Jika belum submit hingga 09:30 WIB, sistem otomatis mencolek DM/grup.\n• Sore (<18:00 WIB): Isi Daily KPI Log (Total Order, Order Selesai/Batal, Iklan Spend, Revenue Iklan, ROAS, ACOS %, SKU Terjual). Perhatikan validasi tipe angka INTEGER: kolom Total Order menolak salah ketik nominal jutaan Rupiah. Lupa input kemarin? Gunakan Susulan max H-2.',
       },
       {
-        heading: 'Pace & Kontrol Spend (Lower is Better)',
+        heading: 'Memahami Spend (Info) vs ACOS / Rasio Batal (Lower is Better)',
         content:
-          'Iklan Spend bersifat lower-is-better: jika melebihi budget, skornya langsung merah walaupun omzet tinggi. Pantau Monitor KPI tengah minggu bersama BM agar ROAS tetap sehat dan tidak burn budget.',
+          '• Spend Iklan Marketplace bertipe INFO_ONLY: tampil di Tab KPI Bulanan & Slide PPT sebagai angka referensi biaya TANPA skor hijau/merah (agar belanja iklan yang memang naik saat scale GMV tidak langsung divonis error).\n• ACOS %, Rasio Batal %, & Retur % bertipe LOWER_IS_BETTER: jika Aktual <= Target berarti Hijau (efisien); jika Aktual > Target berarti Merah (boncos/perlu rem).',
+      },
+      {
+        heading: 'Tugas Baru Fase 1: H-1 WRM Kolaboratif, Project & Bukti Action',
+        content:
+          '• H-1 Sore (setelah notif 15:00 WIB): Buka menu Weekly Report → isi blok "Kontribusi Divisi Saya (H-1 WRM)" dengan Root Cause performa toko/iklan (wajib pilih #Analisis data atau #Dugaan) + Usulan Action Plan Marketplace.\n• Rekap KPI Bulanan (/rekap-kpi): Pantau scorecard bulanan & update status Project (To Do / In Progress / Done) bila terlibat.\n• Action Tracker: Saat menyelesaikan action iklan/toko, wajib lampirkan Bukti Selesai (Link atau Upload Foto/PDF) sebelum mengubah status ke Done.',
+      },
+    ],
+  },
+  public_relation: {
+    title: '📢 Panduan Public Relation — Affiliator, OKR & Kontribusi WRM',
+    color: 'var(--pink)',
+    sections: [
+      {
+        heading: 'Daily Sprint & Daily Log PR (Wajib Harian)',
+        content:
+          '• Pagi (<09:30 WIB): Rencana outreach, sampling, dan follow-up affiliator/KOL hari ini.\n• Sore (<18:00 WIB): Isi Daily KPI Log dengan angka bulat (Affiliator Aktif Posting, Affiliator Baru Direkrut, Follow-up Dilakukan). Validasi INTEGER mencegah salah ketik koma/Rp. Follow-up Dilakukan tercatat rapi di tab Daily Activity (tanpa 0% merah palsu), sementara rekrutmen baru masuk KPI Utama / OKR.',
+      },
+      {
+        heading: 'Tugas Baru Fase 1: H-1 WRM Kolaboratif, OKR/Project & Bukti',
+        content:
+          '• H-1 Sore (setelah notif 15:00 WIB): Buka Weekly Report → isi Root Cause PR (pilih tag #Analisis dari data GMV affiliate/response rate atau #Dugaan) + Usulan Action Plan PR agar langsung masuk ke draft WRM Brand Manager.\n• Rekap KPI Bulanan (/rekap-kpi → OKR & Project): Pantau target OKR kuartalan (misal Affiliator Baru Direkrut) dan update status Project (misal Campaign Yang Didaftarkan / seeding batch).\n• Action Tracker: Wajib unggah Bukti Selesai (link sheet/rekap/screenshot) saat menandai action Done.',
+      },
+    ],
+  },
+  creative: {
+    title: '🎨 Panduan Creative — Produksi, Upload & Total Konten Publish',
+    color: 'var(--purple)',
+    sections: [
+      {
+        heading: 'Daily Sprint Sore: Auto-Sum ke "Total Konten Publish"',
+        content:
+          '• Pagi (<09:30 WIB): Rencana shooting/editing/desain & hambatan brief.\n• Sore (<18:00 WIB): Isi jumlah aktivitas harian (Editing Feeds, Editing Video Asli, Editing Video AI, Editing Story) serta rincian upload harian (Upload Reels, Upload Feed, Upload Story IG, Upload TikTok Video, Upload Shopee Video) dalam angka bulat (INTEGER). Gunakan Susulan max H-2 jika terlewat.\n• Di menu Rekap KPI Bulanan:\n  1. Semua aktivitas Editing & rincian per platform tampil di Tab "Daily Activity" (hanya angka realisasi P1–P4, TANPA target & TANPA 0% merah palsu!).\n  2. Seluruh Upload harian otomatis dijumlahkan menjadi 1 baris KPI Utama "Total Konten Publish" di Tab KPI Bulanan.',
+      },
+      {
+        heading: 'Tugas Baru Fase 1: H-1 WRM, Project Photoshoot & Bukti Selesai',
+        content:
+          '• H-1 Sore (setelah notif 15:00 WIB): Buka Weekly Report → isi blok "Kontribusi Divisi Saya (H-1 WRM)" (Root Cause performa konten/bottleneck produksi bertag #Analisis/#Dugaan + Usulan Action Plan Creative).\n• Rekap KPI Bulanan (/rekap-kpi → OKR & Project): Update status Project Creative (misal Project Photoshoot / Paket Aset Koleksi: To Do → In Progress → Done) dan pantau OKR Konten Signature.\n• Action Tracker: Wajib isi Bukti Selesai (link Drive/konten/foto hasil) sebelum status action bisa diubah ke Done.',
       },
     ],
   },
   rnd: {
-    title: '🔬 Panduan R&D',
-    color: '#10B981',
+    title: '🔬 Panduan R&D — Riset, SKU Release, Project & Kontribusi WRM',
+    color: 'var(--green)',
     sections: [
       {
-        heading: 'Daily Sprint & Dokumentasi Riset',
+        heading: 'Daily Sprint & Dokumentasi Riset (Laporan Harian)',
         content:
-          '• Pagi & Sore: update status pipeline produk, % progress, temuan testing, next step, dan kebutuhan eskalasi resource.\n• Gunakan menu Laporan Harian (kategori R&D) untuk menyimpan catatan detail uji bahan, evaluasi konveksi/vendor, atau spesifikasi produk agar rapi saat review MRM.',
+          '• Pagi (<09:30 WIB) & Sore (<18:00 WIB): Catat progres sampling, fitting, testing bahan/konveksi, dan hambatan vendor.\n• Menu Laporan Harian (kategori R&D, opsional) tetap digunakan sebagai arsip panjang hasil uji kain, foto sampel, breakdown HPP awal, dan catatan evaluasi produksi.',
+      },
+      {
+        heading: 'Tugas Baru Fase 1: OKR SKU Release, Project & H-1 WRM',
+        content:
+          '• H-1 Sore (setelah notif 15:00 WIB): Buka Weekly Report → isi Root Cause divisi R&D (pilih #Analisis bila ada data cacat/lead-time atau #Dugaan bila masih estimasi) + Usulan Action Plan ke Brand Manager.\n• Rekap KPI Bulanan (/rekap-kpi → OKR & Project): Update progres Project R&D secara berkala (To Do / In Progress / Done) dan pantau milestone OKR kuartalan seperti SKU Release.\n• Action Tracker: Lampirkan Bukti Selesai (link spec sheet / foto sampel final) saat menyelesaikan Action Plan.',
       },
     ],
   },
@@ -205,16 +215,18 @@ export default function GuidePage() {
   const [activeTab, setActiveTab] = useState('all');
 
   useEffect(() => {
-    fetch('/api/auth/me').then(r => r.json()).then(d => {
-      setUser(d.user);
-      if (d.user?.role && GUIDES[d.user.role]) setActiveTab(d.user.role);
-    });
+    fetch('/api/auth/me')
+      .then((r) => r.json())
+      .then((d) => {
+        setUser(d.user);
+        if (d.user?.role && GUIDES[d.user.role]) setActiveTab(d.user.role);
+      });
   }, []);
 
   const tabs = [
-    { key: 'all', label: 'Umum', color: 'var(--gold)' },
+    { key: 'all', label: 'Umum & Alur Staf', color: 'var(--gold)' },
     { key: 'plan2027', label: '🏆 Action Plan 2027', color: 'var(--gold)' },
-    { key: 'reporting', label: 'WRM / MRM & PPT', color: 'var(--blue)' },
+    { key: 'reporting', label: 'WRM Kolaboratif & PPT', color: 'var(--blue)' },
     { key: 'owner', label: 'Owner', color: 'var(--gold)' },
     { key: 'brand_manager', label: 'Brand Manager', color: 'var(--amber)' },
     { key: 'admin_marketplace', label: 'Marketplace', color: 'var(--blue)' },
@@ -226,20 +238,22 @@ export default function GuidePage() {
   const guide = GUIDES[activeTab] || GUIDES['all'];
 
   return (
-    <div style={{ maxWidth: 880 }}>
+    <div style={{ maxWidth: 920 }}>
       <div style={{ marginBottom: 24 }}>
-        <h1 style={{ fontSize: 24, fontWeight: 700, marginBottom: 4 }}>Panduan BrandOps</h1>
+        <h1 style={{ fontSize: 24, fontWeight: 700, marginBottom: 4 }}>Panduan BrandOps (v4 — Fase 1)</h1>
         <p style={{ color: 'var(--text-secondary)', fontSize: 14 }}>
-          SOP lengkap dari Set Target Tahunan 2027 hingga Presentasi WRM/MRM · Role: {user?.role ? (ROLE_LABELS[user.role] || user.role) : '—'}
+          SOP lengkap Fase 1 &amp; Action Plan 2027 (3-Layer KPI, WRM Kolaboratif Staf, TV Mode &amp; Telegram PDF) · Role:{' '}
+          {user?.role ? ROLE_LABELS[user.role] || user.role : '—'}
         </p>
       </div>
 
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 24 }}>
-        {tabs.map(tab => {
+        {tabs.map((tab) => {
           const active = activeTab === tab.key;
           return (
             <button
               key={tab.key}
+              type="button"
               onClick={() => setActiveTab(tab.key)}
               style={{
                 padding: '8px 14px',
@@ -263,29 +277,54 @@ export default function GuidePage() {
         <div style={{ display: 'grid', gap: 20 }}>
           {guide.sections.map((section) => (
             <div key={section.heading} style={{ paddingBottom: 16, borderBottom: '1px solid var(--border-subtle)' }}>
-              <h3 style={{ fontSize: 14, fontWeight: 700, marginBottom: 8, color: 'var(--text-primary)' }}>{section.heading}</h3>
-              <div style={{ fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.7, whiteSpace: 'pre-wrap' }}>{section.content}</div>
+              <h3 style={{ fontSize: 14, fontWeight: 700, marginBottom: 8, color: 'var(--text-primary)' }}>
+                {section.heading}
+              </h3>
+              <div style={{ fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.7, whiteSpace: 'pre-wrap' }}>
+                {section.content}
+              </div>
             </div>
           ))}
         </div>
       </div>
 
       <div className="card" style={{ borderColor: 'var(--gold-dim)' }}>
-        <h3 style={{ fontSize: 13, fontWeight: 700, color: 'var(--gold)', marginBottom: 12, textTransform: 'uppercase', letterSpacing: '0.8px' }}>
-          Ritme Lengkap Action Plan 2027
+        <h3
+          style={{
+            fontSize: 13,
+            fontWeight: 700,
+            color: 'var(--gold)',
+            marginBottom: 12,
+            textTransform: 'uppercase',
+            letterSpacing: '0.8px',
+          }}
+        >
+          Ritme Lengkap Fase 1 &amp; Action Plan 2027 (WIB)
         </h3>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))', gap: 10 }}>
           {[
-            { time: 'Awal Thn', label: 'Target Tahunan', sub: 'Custom % S1/S2', color: 'var(--gold)' },
-            { time: 'Pagi', label: 'Sprint Pagi', sub: '< 09:25 WIB', color: 'var(--amber)' },
-            { time: 'Sore', label: 'Sprint Sore', sub: 'Daily Log / H-2', color: 'var(--blue)' },
-            { time: 'Rabu', label: 'Cek Pace', sub: 'Monitor KPI Live', color: 'var(--red)' },
-            { time: 'Jumat', label: 'Submit WRM', sub: 'Freeze + Usulan', color: 'var(--green)' },
-            { time: 'Senin', label: 'Rapat WRM', sub: 'Slide PPT + Action', color: 'var(--gold)' },
-            { time: 'Awal Bln', label: 'MRM & YTD', sub: 'Slide + Run-Rate', color: 'var(--purple)' },
+            { time: 'Awal Thn', label: 'Target 2027', sub: 'Custom % S1/S2 + Arsip 2026', color: 'var(--gold)' },
+            { time: '09:30 WIB', label: 'Sprint Pagi', sub: 'Colek yg belum isi', color: 'var(--amber)' },
+            { time: '18:00 WIB', label: 'Sprint Sore', sub: 'Daily Log / H-2', color: 'var(--blue)' },
+            { time: 'Kamis 13:00', label: 'Alarm Pace', sub: 'PDF < 66,7% (4/6)', color: 'var(--red)' },
+            { time: 'H-1 15:00', label: 'WRM Staf', sub: '#Analisis & Usulan', color: 'var(--pink)' },
+            { time: 'Hari WRM', label: 'Rapat WRM', sub: 'Sahkan + Slide + Bukti', color: 'var(--green)' },
+            { time: 'Senin 08:00', label: 'CEO Weekly', sub: 'PDF 4 Brand + TV Mode', color: 'var(--gold)' },
+            { time: 'Awal Bln', label: '3-Layer & MRM', sub: 'Rekap, OKR & YTD', color: 'var(--purple)' },
           ].map((item) => (
-            <div key={item.label} style={{ padding: 12, background: 'var(--bg-surface)', borderRadius: 10, border: '1px solid var(--border)', textAlign: 'center' }}>
-              <div style={{ fontSize: 11, fontWeight: 700, color: item.color, textTransform: 'uppercase', letterSpacing: '0.5px' }}>{item.time}</div>
+            <div
+              key={item.label}
+              style={{
+                padding: 12,
+                background: 'var(--bg-surface)',
+                borderRadius: 10,
+                border: '1px solid var(--border)',
+                textAlign: 'center',
+              }}
+            >
+              <div style={{ fontSize: 11, fontWeight: 700, color: item.color, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                {item.time}
+              </div>
               <div style={{ fontSize: 13, fontWeight: 600, marginTop: 4 }}>{item.label}</div>
               <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>{item.sub}</div>
             </div>
