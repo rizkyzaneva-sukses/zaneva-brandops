@@ -127,6 +127,7 @@ export async function POST(req: NextRequest) {
       insight_kompetitor: data.insight_kompetitor ?? existing?.insight_kompetitor,
       rencana_strategis: data.rencana_strategis ?? existing?.rencana_strategis,
       action_items: actionItemsJson,
+      meeting_notes: data.meeting_notes ?? existing?.meeting_notes,
       status: nextStatus,
       submitted_by: session.user.full_name,
       submitted_by_role: session.user.role,
@@ -146,6 +147,7 @@ export async function POST(req: NextRequest) {
       insight_kompetitor: data.insight_kompetitor,
       rencana_strategis: data.rencana_strategis,
       action_items: actionItemsJson,
+      meeting_notes: data.meeting_notes ?? existing?.meeting_notes,
       status: nextStatus,
     },
   });
@@ -197,6 +199,7 @@ export async function PATCH(req: NextRequest) {
 
     const today = getBusinessDateISO();
     const dueStr = String(raw.due_date || '').trim();
+    const itemSource = raw.source === 'team_proposal' ? 'team_proposal' : 'meeting_decision';
     const newItem = createActionItem({
       title,
       owner: String(raw.owner || '').trim(),
@@ -205,7 +208,8 @@ export async function PATCH(req: NextRequest) {
       initial_due_date: dueStr,
       kpi_name: String(raw.kpi_name || '').trim(),
       status: 'open',
-      source: raw.source === 'team_proposal' ? 'team_proposal' : 'meeting_decision',
+      source: itemSource,
+      approved_by: itemSource === 'meeting_decision' ? session.user.full_name : '',
       carry_over_action: VALID_CARRY_OVER_ACTIONS.has(String(raw.carry_over_action || ''))
         ? (String(raw.carry_over_action) as CarryOverDisposition)
         : '',
@@ -292,6 +296,41 @@ export async function PATCH(req: NextRequest) {
     const updated = await prisma.monthlyReport.update({
       where: { id: existing.id },
       data: { action_items: updatedItems as unknown as Prisma.InputJsonValue },
+    });
+    return NextResponse.json(updated);
+  }
+
+  // Approve / unapprove action item (owner/admin/brand_manager)
+  if (data.approve_action_item) {
+    const payload = data.approve_action_item as { action_id?: string; approved?: boolean };
+    const actionId = String(payload.action_id || '').trim();
+    if (!actionId) return NextResponse.json({ error: 'action_id wajib diisi' }, { status: 400 });
+
+    const approved = payload.approved !== undefined ? Boolean(payload.approved) : true;
+    const currentItems = normalizeActionItems(existing.action_items);
+    const exists = currentItems.some((it) => it.id === actionId);
+    if (!exists) return NextResponse.json({ error: 'Action item tidak ditemukan' }, { status: 404 });
+
+    const updatedItems = currentItems.map((it) =>
+      it.id === actionId ? { ...it, approved_by: approved ? session.user!.full_name : '' } : it
+    );
+    const updated = await prisma.monthlyReport.update({
+      where: { id: existing.id },
+      data: { action_items: updatedItems as unknown as Prisma.InputJsonValue },
+    });
+    return NextResponse.json(updated);
+  }
+
+  // Live update meeting notes from MRM presentation deck / workspace
+  if (data.update_meeting_notes) {
+    const payload =
+      typeof data.update_meeting_notes === 'object' && data.update_meeting_notes !== null
+        ? (data.update_meeting_notes as { meeting_notes?: unknown })
+        : { meeting_notes: data.meeting_notes };
+
+    const updated = await prisma.monthlyReport.update({
+      where: { id: existing.id },
+      data: { meeting_notes: String(payload.meeting_notes ?? '') },
     });
     return NextResponse.json(updated);
   }

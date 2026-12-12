@@ -9,6 +9,7 @@ import SearchableSelect from '@/components/ui/SearchableSelect';
 import MonthlyRekapWorkspace from '@/components/rekap/MonthlyRekapWorkspace';
 import ReportDeckModal, { type LiveMeetingActionInput } from '@/components/reports/ReportDeckModal';
 import { exportMonthlyPptx } from '@/lib/exportPptx';
+import type { AiAnalysisResult } from '@/lib/aiCopilotShared';
 import {
   getMonthOptions,
   getPeriodsForMonth,
@@ -49,6 +50,8 @@ interface MonthlyReport {
   submitted_by: string;
   reviewed_by?: string | null;
   review_notes?: string | null;
+  meeting_notes?: string | null;
+  ai_analysis?: AiAnalysisResult | null;
 }
 interface ScorecardEntry {
   kpi_name: string;
@@ -136,6 +139,7 @@ function MonthlyReportContent() {
   const [scorecard, setScorecard] = useState<ScorecardEntry[]>([]);
   const [weeksIncluded, setWeeksIncluded] = useState(0);
   const [narasi, setNarasi] = useState({ keberhasilan: '', kegagalan: '', insight_kompetitor: '', rencana_strategis: '' });
+  const [meetingNotes, setMeetingNotes] = useState('');
   const [actionItems, setActionItems] = useState<ActionItem[]>([]);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState('');
@@ -410,20 +414,36 @@ function MonthlyReportContent() {
         month_year: selectedMonth,
         scorecard,
         ...narasi,
+        meeting_notes: meetingNotes,
         action_items: actionItems,
         status,
       }),
     });
 
+    const saved = await res.json().catch(() => null);
     setSaving(false);
     if (res.ok) {
+      if (saved?.id) {
+        setEditingReport(saved);
+        setMeetingNotes(saved.meeting_notes ?? meetingNotes);
+        setReports((prev) => {
+          const idx = prev.findIndex(
+            (r) => r.id === saved.id || (r.brand_id === saved.brand_id && r.month_year === saved.month_year)
+          );
+          if (idx >= 0) {
+            const next = [...prev];
+            next[idx] = saved;
+            return next;
+          }
+          return [saved, ...prev];
+        });
+      }
       setToast(status === 'submitted' ? '✅ Monthly Report disubmit!' : '💾 Draft tersimpan');
       setTimeout(() => setToast(''), 3000);
       loadMonthlyReports();
       if (status === 'submitted') setView('list');
     } else {
-      const d = await res.json().catch(() => ({}));
-      setToast(`❌ ${d.error || 'Gagal menyimpan'}`);
+      setToast(`❌ ${saved?.error || 'Gagal menyimpan'}`);
       setTimeout(() => setToast(''), 4000);
     }
   }
@@ -434,6 +454,7 @@ function MonthlyReportContent() {
     setScorecard(r.scorecard || []);
     setWeeksIncluded(0);
     setNarasi({ keberhasilan: r.keberhasilan || '', kegagalan: r.kegagalan || '', insight_kompetitor: r.insight_kompetitor || '', rencana_strategis: r.rencana_strategis || '' });
+    setMeetingNotes(r.meeting_notes || '');
     setActionItems(normalizeActionItems(r.action_items));
     setEditingReport(r);
     setView('form');
@@ -547,6 +568,64 @@ function MonthlyReportContent() {
     }
   }
 
+  async function handleLiveSaveMeetingNotes(reportId: string, notes: string) {
+    const res = await fetch('/api/monthly-reports', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: reportId, update_meeting_notes: { meeting_notes: notes } }),
+    });
+    if (res.ok) {
+      const updated: MonthlyReport = await res.json();
+      setPresentingReport(updated);
+      setReports((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      if (editingReport?.id === updated.id) {
+        setEditingReport(updated);
+        setMeetingNotes(updated.meeting_notes || '');
+      }
+      setToast('✅ Notulensi diskusi MRM tersimpan');
+      setTimeout(() => setToast(''), 3000);
+    } else {
+      const err = await res.json().catch(() => ({}));
+      const msg = err.error || 'Gagal menyimpan notulensi MRM';
+      setToast(`❌ ${msg}`);
+      setTimeout(() => setToast(''), 4000);
+      throw new Error(msg);
+    }
+  }
+
+  async function handleLiveApproveAction(reportId: string, actionId: string, approved: boolean) {
+    const res = await fetch('/api/monthly-reports', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: reportId, approve_action_item: { action_id: actionId, approved } }),
+    });
+    if (res.ok) {
+      const updated: MonthlyReport = await res.json();
+      setPresentingReport(updated);
+      setReports((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      if (editingReport?.id === updated.id) {
+        setEditingReport(updated);
+        setActionItems(normalizeActionItems(updated.action_items));
+      }
+      setToast(
+        approved
+          ? '✅ Usulan tim disetujui menjadi Keputusan Meeting'
+          : '↩️ Persetujuan action dikembalikan ke Usulan Tim'
+      );
+      setTimeout(() => setToast(''), 3000);
+    } else {
+      const err = await res.json().catch(() => ({}));
+      setToast(`❌ ${err.error || 'Gagal memperbarui persetujuan action'}`);
+      setTimeout(() => setToast(''), 4000);
+    }
+  }
+
+  function handleAiAnalysisUpdated(reportId: string, analysis: AiAnalysisResult) {
+    setPresentingReport((prev) => (prev && prev.id === reportId ? { ...prev, ai_analysis: analysis } : prev));
+    setReports((prev) => prev.map((r) => (r.id === reportId ? { ...r, ai_analysis: analysis } : r)));
+    setEditingReport((prev) => (prev && prev.id === reportId ? { ...prev, ai_analysis: analysis } : prev));
+  }
+
   if (view === 'form') {
     const overallScore = calcOverallScore(scorecard);
     const brandOptions = user && !['owner', 'admin'].includes(user.role) && user.brand_id
@@ -566,12 +645,12 @@ function MonthlyReportContent() {
                 type="button"
                 className="btn btn-primary btn-sm"
                 onClick={() => {
-                  const full = reports.find((x) => x.id === editingReport.id);
+                  const full = reports.find((x) => x.id === editingReport.id) || (editingReport as MonthlyReport);
                   if (full) setPresentingReport(full);
                 }}
               >
                 <Presentation className="w-3.5 h-3.5" />
-                Mode Presentasi (PPT)
+                Mode Presentasi Interaktif
               </button>
             )}
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.print()}>
@@ -768,6 +847,16 @@ function MonthlyReportContent() {
           </div>
         </div>
 
+        <div className="card" style={{ marginBottom: 20 }}>
+          <BulletPointsInput
+            label="📝 Notulensi Diskusi MRM (Rich Format — dapat diedit live saat Presentasi)"
+            defaultStyle="bullet"
+            enableRichTools={true}
+            value={meetingNotes}
+            onChange={setMeetingNotes}
+          />
+        </div>
+
         {/* Step 4: Action Plan Bulanan (Usulan Tim & Keputusan MRM) */}
         <div className="card" style={{ marginBottom: 20 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
@@ -828,26 +917,33 @@ function MonthlyReportContent() {
           <button className="btn btn-primary" onClick={() => handleSave('submitted')} disabled={saving}>✅ Submit Monthly Report</button>
         </div>
         {toast && <div className={`toast ${toast.startsWith('❌') ? 'toast-error' : 'toast-success'}`}>{toast}</div>}
-        {presentingReport && (
-          <ReportDeckModal
-            mode="monthly"
-            report={presentingReport}
-            canReview={Boolean(user && ['owner', 'admin'].includes(user.role) && presentingReport.status !== 'draft')}
-            onClose={() => setPresentingReport(null)}
-            onEdit={() => {
-              const target = presentingReport;
-              setPresentingReport(null);
-              openEdit(target);
-            }}
-            onReview={() => {
-              const target = presentingReport;
-              setPresentingReport(null);
-              openReviewModal(target);
-            }}
-            onAddMeetingAction={(item) => handleLiveAddMeetingAction(presentingReport.id, item)}
-            onToggleActionStatus={(actionId, status) => handleLiveToggleActionStatus(presentingReport.id, actionId, status)}
-          />
-        )}
+        {presentingReport && (() => {
+          const deckLocked = isArchivedMonth(presentingReport.month_year);
+          return (
+            <ReportDeckModal
+              mode="monthly"
+              report={presentingReport}
+              canReview={!deckLocked && Boolean(user && ['owner', 'admin'].includes(user.role) && presentingReport.status !== 'draft')}
+              canUseAi={!deckLocked}
+              onClose={() => setPresentingReport(null)}
+              onEdit={deckLocked ? undefined : () => {
+                const target = presentingReport;
+                setPresentingReport(null);
+                openEdit(target);
+              }}
+              onReview={deckLocked ? undefined : () => {
+                const target = presentingReport;
+                setPresentingReport(null);
+                openReviewModal(target);
+              }}
+              onAddMeetingAction={deckLocked ? undefined : (item) => handleLiveAddMeetingAction(presentingReport.id, item)}
+              onToggleActionStatus={deckLocked ? undefined : (actionId, status) => handleLiveToggleActionStatus(presentingReport.id, actionId, status)}
+              onSaveMeetingNotes={deckLocked ? undefined : (notes) => handleLiveSaveMeetingNotes(presentingReport.id, notes)}
+              onApproveActionItem={deckLocked ? undefined : (actionId, approved) => handleLiveApproveAction(presentingReport.id, actionId, approved)}
+              onAiAnalysisUpdated={deckLocked ? undefined : (analysis) => handleAiAnalysisUpdated(presentingReport.id, analysis)}
+            />
+          );
+        })()}
       </div>
     );
   }
@@ -856,6 +952,7 @@ function MonthlyReportContent() {
     setScorecard([]);
     setWeeksIncluded(0);
     setNarasi({ keberhasilan: '', kegagalan: '', insight_kompetitor: '', rencana_strategis: '' });
+    setMeetingNotes('');
     setActionItems([]);
     setEditingReport(null);
     if (!selectedBrand) {
@@ -1001,16 +1098,16 @@ function MonthlyReportContent() {
                             <button
                               className="btn btn-primary btn-sm"
                               onClick={() => setPresentingReport(r)}
-                              title="Buka tampilan Slide Presentasi 16:9 ala PowerPoint"
+                              title="Buka tampilan Slide Presentasi Interaktif 16:9 dengan AI Co-Pilot & Notulensi Live"
                             >
                               <Presentation className="w-3.5 h-3.5" />
-                              Presentasi
+                              Presentasi Interaktif
                             </button>
                             <button
                               className="btn btn-secondary btn-sm"
                               onClick={() => handleQuickPptx(r)}
                               disabled={exportingId === r.id}
-                              title="Download file PowerPoint (.pptx)"
+                              title="Opsional: Download file PowerPoint (.pptx)"
                             >
                               <Download className="w-3.5 h-3.5" />
                               {exportingId === r.id ? '...' : 'PPTX'}
@@ -1099,6 +1196,7 @@ function MonthlyReportContent() {
           mode="monthly"
           report={presentingReport}
           canReview={!deckLocked && Boolean(user && ['owner', 'admin'].includes(user.role) && presentingReport.status !== 'draft')}
+          canUseAi={!deckLocked}
           onClose={() => setPresentingReport(null)}
           onEdit={deckLocked ? undefined : () => {
             const target = presentingReport;
@@ -1112,6 +1210,9 @@ function MonthlyReportContent() {
           }}
           onAddMeetingAction={deckLocked ? undefined : (item) => handleLiveAddMeetingAction(presentingReport.id, item)}
           onToggleActionStatus={deckLocked ? undefined : (actionId, status) => handleLiveToggleActionStatus(presentingReport.id, actionId, status)}
+          onSaveMeetingNotes={deckLocked ? undefined : (notes) => handleLiveSaveMeetingNotes(presentingReport.id, notes)}
+          onApproveActionItem={deckLocked ? undefined : (actionId, approved) => handleLiveApproveAction(presentingReport.id, actionId, approved)}
+          onAiAnalysisUpdated={deckLocked ? undefined : (analysis) => handleAiAnalysisUpdated(presentingReport.id, analysis)}
         />
         );
       })()}

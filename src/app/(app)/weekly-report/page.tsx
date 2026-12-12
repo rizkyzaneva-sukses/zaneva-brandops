@@ -19,6 +19,7 @@ import FormattedNumberInput from '@/components/ui/FormattedNumberInput';
 import SearchableSelect from '@/components/ui/SearchableSelect';
 import ReportDeckModal, { type LiveMeetingActionInput } from '@/components/reports/ReportDeckModal';
 import { exportWeeklyPptx } from '@/lib/exportPptx';
+import type { AiAnalysisResult } from '@/lib/aiCopilotShared';
 import {
   CARRY_OVER_DISPOSITION_OPTIONS,
   ROLE_CLASS,
@@ -187,6 +188,8 @@ interface WeeklyReport {
   submitted_by: string;
   reviewed_by?: string | null;
   review_notes?: string | null;
+  meeting_notes?: string | null;
+  ai_analysis?: AiAnalysisResult | null;
 }
 
 interface Brand {
@@ -225,6 +228,7 @@ export default function WeeklyReportPage() {
   const [selectedWeek, setSelectedWeek] = useState('');
   const [kpiData, setKpiData] = useState<KpiEntry[]>([]);
   const [narasi, setNarasi] = useState({ highlights: '', lowlights: '', root_cause: '', action_plan: '', eskalasi: '' });
+  const [meetingNotes, setMeetingNotes] = useState('');
   const [rootCauseItems, setRootCauseItems] = useState<RootCauseItem[]>([]);
   const [divisionContributions, setDivisionContributions] = useState<DivisionContribution[]>([]);
   const [actionItems, setActionItems] = useState<ActionItem[]>([]);
@@ -346,6 +350,7 @@ export default function WeeklyReportPage() {
       action_plan: report.action_plan || '',
       eskalasi: report.eskalasi || '',
     });
+    setMeetingNotes(report.meeting_notes || '');
     const normActions = normalizeActionItems(report.action_items);
     setActionItems(normActions);
     setSavedActionIds(new Set(normActions.map((a) => a.id)));
@@ -407,6 +412,7 @@ export default function WeeklyReportPage() {
     if (editingReport && (editingReport.brand_id !== selectedBrand || editingReport.week_label !== selectedWeek)) {
       setKpiData([]);
       setNarasi({ highlights: '', lowlights: '', root_cause: '', action_plan: '', eskalasi: '' });
+      setMeetingNotes('');
       setActionItems([]);
       setSavedActionIds(new Set());
       setRootCauseItems([]);
@@ -589,6 +595,7 @@ export default function WeeklyReportPage() {
     } else {
       setKpiData([]);
       setNarasi({ highlights: '', lowlights: '', root_cause: '', action_plan: '', eskalasi: '' });
+      setMeetingNotes('');
       setActionItems([]);
       setSavedActionIds(new Set());
       setRootCauseItems([]);
@@ -1008,6 +1015,7 @@ export default function WeeklyReportPage() {
       action_items: actionItems,
       root_cause_items: cleanStructuredRootCauses,
       ...narasi,
+      meeting_notes: meetingNotes,
       root_cause: effectiveRootCauseText,
       status,
     };
@@ -1027,6 +1035,7 @@ export default function WeeklyReportPage() {
         );
         if (saved?.id) {
           setEditingReport(saved);
+          setMeetingNotes(saved.meeting_notes ?? meetingNotes);
           setSavedActionIds(new Set(normalizeActionItems(saved.action_items).map((a) => a.id)));
           setReports((prev) => {
             const idx = prev.findIndex(
@@ -1139,6 +1148,85 @@ export default function WeeklyReportPage() {
     }
   }
 
+  async function handleLiveSaveMeetingNotes(reportId: string, notes: string) {
+    const res = await fetch('/api/weekly-reports', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: reportId, update_meeting_notes: { meeting_notes: notes } }),
+    });
+    if (res.ok) {
+      const updated: WeeklyReport = await res.json();
+      setPresentingReport(updated);
+      setReports((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      if (editingReport?.id === updated.id) {
+        setEditingReport(updated);
+        setMeetingNotes(updated.meeting_notes || '');
+      }
+      showToast('✅ Notulensi diskusi meeting tersimpan');
+    } else {
+      const err = await res.json().catch(() => ({}));
+      const msg = err.error || 'Gagal menyimpan notulensi meeting';
+      showToast(`❌ ${msg}`, 4000);
+      throw new Error(msg);
+    }
+  }
+
+  async function handleLiveApproveAction(reportId: string, actionId: string, approved: boolean) {
+    const res = await fetch('/api/weekly-reports', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: reportId, approve_action_item: { action_id: actionId, approved } }),
+    });
+    if (res.ok) {
+      const updated: WeeklyReport = await res.json();
+      setPresentingReport(updated);
+      setReports((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      if (editingReport?.id === updated.id) {
+        setEditingReport(updated);
+        const norm = normalizeActionItems(updated.action_items);
+        setActionItems(norm);
+        setSavedActionIds(new Set(norm.map((a) => a.id)));
+      }
+      showToast(
+        approved
+          ? '✅ Usulan tim disetujui menjadi Keputusan Meeting'
+          : '↩️ Persetujuan action dikembalikan ke Usulan Tim'
+      );
+    } else {
+      const err = await res.json().catch(() => ({}));
+      showToast(`❌ ${err.error || 'Gagal memperbarui persetujuan action'}`, 4000);
+    }
+  }
+
+  async function handleLiveApplyAiKpiNotes(reportId: string, notesByKpi: Record<string, string>) {
+    const res = await fetch('/api/weekly-reports', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: reportId, apply_ai_kpi_notes: { notes_by_kpi: notesByKpi } }),
+    });
+    if (res.ok) {
+      const updated: WeeklyReport = await res.json();
+      setPresentingReport(updated);
+      setReports((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      if (editingReport?.id === updated.id) {
+        setEditingReport(updated);
+        setKpiData(updated.kpis || []);
+      }
+      showToast('✅ Catatan KPI dari AI Co-Pilot diterapkan ke Scorecard');
+    } else {
+      const err = await res.json().catch(() => ({}));
+      const msg = err.error || 'Gagal menerapkan catatan KPI AI';
+      showToast(`❌ ${msg}`, 4000);
+      throw new Error(msg);
+    }
+  }
+
+  function handleAiAnalysisUpdated(reportId: string, analysis: AiAnalysisResult) {
+    setPresentingReport((prev) => (prev && prev.id === reportId ? { ...prev, ai_analysis: analysis } : prev));
+    setReports((prev) => prev.map((r) => (r.id === reportId ? { ...r, ai_analysis: analysis } : r)));
+    setEditingReport((prev) => (prev && prev.id === reportId ? { ...prev, ai_analysis: analysis } : prev));
+  }
+
   const STATUS_CLASS: Record<string, string> = {
     draft: 'status-behind',
     submitted: 'status-on-track',
@@ -1184,12 +1272,12 @@ export default function WeeklyReportPage() {
                 type="button"
                 className="btn btn-primary btn-sm"
                 onClick={() => {
-                  const full = reports.find((x) => x.id === editingReport.id);
+                  const full = reports.find((x) => x.id === editingReport.id) || (editingReport as WeeklyReport);
                   if (full) setPresentingReport(full);
                 }}
               >
                 <Presentation className="w-3.5 h-3.5" />
-                Mode Presentasi (PPT)
+                Presentasi Interaktif
               </button>
             )}
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.print()}>
@@ -2368,6 +2456,13 @@ export default function WeeklyReportPage() {
                     onChange={(val) => setNarasi((p) => ({ ...p, [field.key]: val }))}
                   />
                 ))}
+                <BulletPointsInput
+                  label="📝 Notulensi Diskusi Meeting (Rich Format — tersimpan otomatis juga lewat Presentasi)"
+                  defaultStyle="bullet"
+                  enableRichTools={true}
+                  value={meetingNotes}
+                  onChange={setMeetingNotes}
+                />
               </div>
             </div>
 
@@ -2390,40 +2485,64 @@ export default function WeeklyReportPage() {
         )}
 
         {toast && <div className={`toast ${toast.startsWith('❌') ? 'toast-error' : 'toast-success'}`}>{toast}</div>}
-        {presentingReport && (
-          <ReportDeckModal
-            mode="weekly"
-            report={presentingReport}
-            canReview={Boolean(isOwnerOrAdmin && presentingReport.status !== 'draft')}
-            onClose={() => setPresentingReport(null)}
-            onEdit={
-              isManager
-                ? () => {
-                    const target = presentingReport;
-                    setPresentingReport(null);
-                    openEdit(target);
-                  }
-                : undefined
-            }
-            onReview={
-              isOwnerOrAdmin
-                ? () => {
-                    const target = presentingReport;
-                    setPresentingReport(null);
-                    openReviewModal(target);
-                  }
-                : undefined
-            }
-            onAddMeetingAction={
-              isManager ? (item) => handleLiveAddMeetingAction(presentingReport.id, item) : undefined
-            }
-            onToggleActionStatus={
-              isManager
-                ? (actionId, status) => handleLiveToggleActionStatus(presentingReport.id, actionId, status)
-                : undefined
-            }
-          />
-        )}
+        {presentingReport &&
+          (() => {
+            const deckLocked = isArchivedYear(presentingReport.week_start);
+            const allowLiveEdit = !deckLocked && Boolean(isManager);
+            return (
+              <ReportDeckModal
+                mode="weekly"
+                report={presentingReport}
+                canReview={!deckLocked && Boolean(isOwnerOrAdmin && presentingReport.status !== 'draft')}
+                canUseAi={allowLiveEdit}
+                onClose={() => setPresentingReport(null)}
+                onEdit={
+                  allowLiveEdit
+                    ? () => {
+                        const target = presentingReport;
+                        setPresentingReport(null);
+                        openEdit(target);
+                      }
+                    : undefined
+                }
+                onReview={
+                  !deckLocked && isOwnerOrAdmin
+                    ? () => {
+                        const target = presentingReport;
+                        setPresentingReport(null);
+                        openReviewModal(target);
+                      }
+                    : undefined
+                }
+                onAddMeetingAction={
+                  allowLiveEdit ? (item) => handleLiveAddMeetingAction(presentingReport.id, item) : undefined
+                }
+                onToggleActionStatus={
+                  allowLiveEdit
+                    ? (actionId, status) => handleLiveToggleActionStatus(presentingReport.id, actionId, status)
+                    : undefined
+                }
+                onSaveMeetingNotes={
+                  allowLiveEdit ? (notes) => handleLiveSaveMeetingNotes(presentingReport.id, notes) : undefined
+                }
+                onApproveActionItem={
+                  allowLiveEdit
+                    ? (actionId, approved) => handleLiveApproveAction(presentingReport.id, actionId, approved)
+                    : undefined
+                }
+                onApplyAiKpiNotes={
+                  allowLiveEdit
+                    ? (notesByKpi) => handleLiveApplyAiKpiNotes(presentingReport.id, notesByKpi)
+                    : undefined
+                }
+                onAiAnalysisUpdated={
+                  allowLiveEdit
+                    ? (analysis) => handleAiAnalysisUpdated(presentingReport.id, analysis)
+                    : undefined
+                }
+              />
+            );
+          })()}
       </div>
     );
   }
@@ -2556,16 +2675,16 @@ export default function WeeklyReportPage() {
                           <button
                             className="btn btn-primary btn-sm"
                             onClick={() => setPresentingReport(r)}
-                            title="Buka tampilan Slide Presentasi 16:9 ala PowerPoint"
+                            title="Buka tampilan Slide Presentasi Interaktif 16:9 dengan AI Co-Pilot & Notulensi Live"
                           >
                             <Presentation className="w-3.5 h-3.5" />
-                            Presentasi
+                            Presentasi Interaktif
                           </button>
                           <button
                             className="btn btn-secondary btn-sm"
                             onClick={() => handleQuickPptx(r)}
                             disabled={exportingId === r.id}
-                            title="Download file PowerPoint (.pptx)"
+                            title="Opsional: Download file PowerPoint (.pptx)"
                           >
                             <Download className="w-3.5 h-3.5" />
                             {exportingId === r.id ? '...' : 'PPTX'}
@@ -2727,37 +2846,57 @@ export default function WeeklyReportPage() {
       {presentingReport &&
         (() => {
           const deckLocked = isArchivedYear(presentingReport.week_start);
+          const allowLiveEdit = !deckLocked && Boolean(isManager);
           return (
             <ReportDeckModal
               mode="weekly"
               report={presentingReport}
               canReview={!deckLocked && Boolean(isOwnerOrAdmin && presentingReport.status !== 'draft')}
+              canUseAi={allowLiveEdit}
               onClose={() => setPresentingReport(null)}
               onEdit={
-                deckLocked || !isManager
-                  ? undefined
-                  : () => {
+                allowLiveEdit
+                  ? () => {
                       const target = presentingReport;
                       setPresentingReport(null);
                       openEdit(target);
                     }
+                  : undefined
               }
               onReview={
-                deckLocked || !isOwnerOrAdmin
-                  ? undefined
-                  : () => {
+                !deckLocked && isOwnerOrAdmin
+                  ? () => {
                       const target = presentingReport;
                       setPresentingReport(null);
                       openReviewModal(target);
                     }
+                  : undefined
               }
               onAddMeetingAction={
-                deckLocked || !isManager ? undefined : (item) => handleLiveAddMeetingAction(presentingReport.id, item)
+                allowLiveEdit ? (item) => handleLiveAddMeetingAction(presentingReport.id, item) : undefined
               }
               onToggleActionStatus={
-                deckLocked || !isManager
-                  ? undefined
-                  : (actionId, status) => handleLiveToggleActionStatus(presentingReport.id, actionId, status)
+                allowLiveEdit
+                  ? (actionId, status) => handleLiveToggleActionStatus(presentingReport.id, actionId, status)
+                  : undefined
+              }
+              onSaveMeetingNotes={
+                allowLiveEdit ? (notes) => handleLiveSaveMeetingNotes(presentingReport.id, notes) : undefined
+              }
+              onApproveActionItem={
+                allowLiveEdit
+                  ? (actionId, approved) => handleLiveApproveAction(presentingReport.id, actionId, approved)
+                  : undefined
+              }
+              onApplyAiKpiNotes={
+                allowLiveEdit
+                  ? (notesByKpi) => handleLiveApplyAiKpiNotes(presentingReport.id, notesByKpi)
+                  : undefined
+              }
+              onAiAnalysisUpdated={
+                allowLiveEdit
+                  ? (analysis) => handleAiAnalysisUpdated(presentingReport.id, analysis)
+                  : undefined
               }
             />
           );

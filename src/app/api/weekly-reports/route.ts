@@ -318,6 +318,7 @@ export async function POST(req: NextRequest) {
       action_plan: data.action_plan ?? existing?.action_plan,
       eskalasi: data.eskalasi ?? existing?.eskalasi,
       action_items: actionItemsJson,
+      meeting_notes: data.meeting_notes ?? existing?.meeting_notes,
       status: nextStatus,
       submitted_by: session.user.full_name,
       submitted_by_role: session.user.role,
@@ -343,6 +344,7 @@ export async function POST(req: NextRequest) {
       action_plan: data.action_plan,
       eskalasi: data.eskalasi,
       action_items: actionItemsJson,
+      meeting_notes: data.meeting_notes ?? existing?.meeting_notes,
       status,
     },
   });
@@ -592,6 +594,7 @@ export async function PATCH(req: NextRequest) {
 
     const today = getBusinessDateISO();
     const dueStr = String(raw.due_date || '').trim();
+    const itemSource = raw.source === 'team_proposal' ? 'team_proposal' : 'meeting_decision';
     const newItem = createActionItem({
       title,
       owner: String(raw.owner || '').trim(),
@@ -600,7 +603,8 @@ export async function PATCH(req: NextRequest) {
       initial_due_date: dueStr,
       kpi_name: String(raw.kpi_name || '').trim(),
       status: 'open',
-      source: raw.source === 'team_proposal' ? 'team_proposal' : 'meeting_decision',
+      source: itemSource,
+      approved_by: itemSource === 'meeting_decision' ? session.user.full_name : '',
       root_cause_tag: raw.root_cause_tag === 'Dugaan' ? 'Dugaan' : raw.root_cause_tag === 'Analisis' ? 'Analisis' : '',
       carry_over_action: VALID_CARRY_OVER_ACTIONS.has(String(raw.carry_over_action || ''))
         ? (String(raw.carry_over_action) as CarryOverDisposition)
@@ -722,6 +726,76 @@ export async function PATCH(req: NextRequest) {
     const updated = await prisma.weeklyReport.update({
       where: { id: existing.id },
       data: { action_items: updatedItems as unknown as Prisma.InputJsonValue },
+    });
+    return NextResponse.json(updated);
+  }
+
+  // Branch D2: Live update meeting notes from presentation deck / WRM workspace
+  if (data.update_meeting_notes) {
+    if (!MANAGER_ROLES.includes(session.user.role as (typeof MANAGER_ROLES)[number])) {
+      return NextResponse.json(
+        { error: 'Hanya Owner, Admin, atau Brand Manager yang dapat mengubah notulensi meeting' },
+        { status: 403 }
+      );
+    }
+
+    const payload =
+      typeof data.update_meeting_notes === 'object' && data.update_meeting_notes !== null
+        ? (data.update_meeting_notes as { meeting_notes?: unknown })
+        : { meeting_notes: data.meeting_notes };
+
+    const updated = await prisma.weeklyReport.update({
+      where: { id: existing.id },
+      data: { meeting_notes: String(payload.meeting_notes ?? '') },
+    });
+    return NextResponse.json(updated);
+  }
+
+  // Branch D3: Apply AI-generated KPI notes onto WeeklyReport.kpis rows
+  if (data.apply_ai_kpi_notes) {
+    if (!MANAGER_ROLES.includes(session.user.role as (typeof MANAGER_ROLES)[number])) {
+      return NextResponse.json(
+        { error: 'Hanya Owner, Admin, atau Brand Manager yang dapat menerapkan catatan AI ke KPI' },
+        { status: 403 }
+      );
+    }
+
+    const payload = data.apply_ai_kpi_notes as {
+      notes_by_kpi?: Record<string, unknown>;
+      overwrite?: boolean;
+    };
+    const notesByKpi =
+      payload && typeof payload.notes_by_kpi === 'object' && payload.notes_by_kpi !== null
+        ? payload.notes_by_kpi
+        : null;
+    if (!notesByKpi) {
+      return NextResponse.json({ error: 'notes_by_kpi wajib berupa objek' }, { status: 400 });
+    }
+
+    const overwrite = Boolean(payload.overwrite);
+    const exactNotes = new Map<string, string>();
+    const lowerNotes = new Map<string, string>();
+    for (const [k, v] of Object.entries(notesByKpi)) {
+      const cleaned = String(v ?? '').trim();
+      if (!cleaned) continue;
+      exactNotes.set(k, cleaned);
+      lowerNotes.set(k.trim().toLowerCase(), cleaned);
+    }
+
+    const currentKpis = Array.isArray(existing.kpis) ? (existing.kpis as Record<string, unknown>[]) : [];
+    const nextKpis = currentKpis.map((row) => {
+      if (!row || typeof row !== 'object') return row;
+      const kpiName = String(row.kpi_name || '');
+      const aiNote = exactNotes.get(kpiName) ?? lowerNotes.get(kpiName.trim().toLowerCase());
+      if (!aiNote) return row;
+      const existingNote = String(row.notes ?? '').trim();
+      if (!overwrite && existingNote) return row;
+      return { ...row, notes: aiNote };
+    });
+
+    const updated = await prisma.weeklyReport.update({
+      where: { id: existing.id },
+      data: { kpis: nextKpis as unknown as Prisma.InputJsonValue },
     });
     return NextResponse.json(updated);
   }

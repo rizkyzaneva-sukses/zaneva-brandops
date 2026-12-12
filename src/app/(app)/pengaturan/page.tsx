@@ -18,6 +18,7 @@ import SearchableSelect from '@/components/ui/SearchableSelect';
 import { DEFAULT_ACTIVE_DAYS, DEFAULT_DAILY_SCHEDULE, parseActiveDays, parseDailySchedule, serializeActiveDays, serializeDailySchedule } from '@/lib/telegramSchedule';
 import StandupQuestionsEditor from '@/components/settings/StandupQuestionsEditor';
 import NotificationSchedulePanel from '@/components/settings/NotificationSchedulePanel';
+import AiCopilotSettingsPanel from '@/components/settings/AiCopilotSettingsPanel';
 
 interface Brand {
   id: string;
@@ -871,9 +872,9 @@ export default function PengaturanPage() {
 
   const isOwnerOrAdmin = Boolean(currentUser && ['owner', 'admin'].includes(currentUser.role));
   const tabs = currentUser?.role === 'owner'
-    ? ['Brand', 'Tim', 'KPI Config', 'Pertanyaan Sprint', 'Telegram', 'Notifikasi & Jadwal', 'Sistem (Owner)']
+    ? ['Brand', 'Tim', 'KPI Config', 'Pertanyaan Sprint', 'Telegram', 'Notifikasi & Jadwal', 'AI Co-Pilot', 'Sistem (Owner)']
     : currentUser?.role === 'admin'
-      ? ['Brand', 'Tim', 'KPI Config', 'Pertanyaan Sprint', 'Telegram', 'Notifikasi & Jadwal']
+      ? ['Brand', 'Tim', 'KPI Config', 'Pertanyaan Sprint', 'Telegram', 'Notifikasi & Jadwal', 'AI Co-Pilot']
       : ['Brand', 'Tim', 'KPI Config'];
 
   return (
@@ -1955,6 +1956,11 @@ export default function PengaturanPage() {
       {/* NOTIFIKASI & JADWAL TAB */}
       {activeTab === 'Notifikasi & Jadwal' && isOwnerOrAdmin && (
         <NotificationSchedulePanel onToast={showToast} />
+      )}
+
+      {/* AI CO-PILOT TAB */}
+      {activeTab === 'AI Co-Pilot' && isOwnerOrAdmin && (
+        <AiCopilotSettingsPanel onToast={showToast} />
       )}
 
       {/* SISTEM TAB */}

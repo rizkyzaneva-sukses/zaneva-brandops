@@ -1,4 +1,5 @@
 import type { ActionItem } from '@/lib/utils';
+import type { AiAnalysisResult } from '@/lib/aiCopilotShared';
 
 export interface WeeklyDeckReport {
   id: string;
@@ -23,12 +24,16 @@ export interface WeeklyDeckReport {
   highlights?: string | null;
   lowlights?: string | null;
   root_cause?: string | null;
+  root_cause_items?: unknown;
+  division_contributions?: unknown;
   action_plan?: string | null;
   eskalasi?: string | null;
   action_items?: ActionItem[];
   submitted_by?: string | null;
   reviewed_by?: string | null;
   review_notes?: string | null;
+  meeting_notes?: string | null;
+  ai_analysis?: AiAnalysisResult | null;
 }
 
 export interface MonthlyDeckReport {
@@ -56,6 +61,8 @@ export interface MonthlyDeckReport {
   submitted_by?: string | null;
   reviewed_by?: string | null;
   review_notes?: string | null;
+  meeting_notes?: string | null;
+  ai_analysis?: AiAnalysisResult | null;
 }
 
 function sanitizeFilePart(v: string) {

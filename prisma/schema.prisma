@@ -228,6 +228,8 @@ model WeeklyReport {
   reviewed_by      String?
   reviewed_at      DateTime?
   review_notes     String?       @db.Text
+  meeting_notes    String?       @db.Text
+  ai_analysis      Json?
   created_at       DateTime      @default(now())
   updated_at       DateTime      @updatedAt
 
@@ -255,6 +257,8 @@ model MonthlyReport {
   reviewed_by         String?
   reviewed_at         DateTime?
   review_notes        String?      @db.Text
+  meeting_notes       String?      @db.Text
+  ai_analysis         Json?
   created_at          DateTime     @default(now())
   updated_at          DateTime     @updatedAt
 
@@ -517,4 +521,16 @@ model UploadedProof {
   uploaded_by_id   String?
   uploaded_by_name String?
   created_at       DateTime @default(now())
+}
+
+model AiCopilotConfig {
+  id             String   @id @default("default")
+  enabled        Boolean  @default(true)
+  provider       String   @default("openrouter")
+  base_url       String   @default("https://openrouter.ai/api/v1")
+  api_key        String?  @db.Text
+  model          String   @default("google/gemini-2.5-flash")
+  knowledge_base String?  @db.Text
+  updated_by     String?
+  updated_at     DateTime @updatedAt
 }

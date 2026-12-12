@@ -22,6 +22,8 @@ import {
   type ActionItem,
 } from '@/lib/utils';
 import type { MonthlyDeckReport, WeeklyDeckReport } from '@/lib/exportPptx';
+import { stripBoldSyntax } from '@/lib/aiCopilotShared';
+import type { UnitTypeValue } from '@/lib/utils';
 
 const C = {
   bg: '0A0A0A',
@@ -77,7 +79,7 @@ type MonthlyScorecardRowInput = MonthlyDeckReport['scorecard'][number] & {
   unitType?: string;
 };
 
-const SCORECARD_ROWS_PER_SLIDE = 11;
+const SCORECARD_ROWS_PER_SLIDE = 9;
 const ACTION_ROWS_PER_SLIDE = 10;
 
 type WeeklyDeckReportInput = WeeklyDeckReport & {
@@ -190,7 +192,7 @@ function drawPanel(slide: any, x: number, y: number, w: number, h: number, title
     charSpacing: 1,
   });
 
-  const parsed = parseNarrativePoints(body);
+  const parsed = parseNarrativePoints(stripBoldSyntax(body));
   if (parsed.items.length === 0) {
     slide.addText('Belum diisi.', {
       x: x + 0.25,
@@ -208,7 +210,7 @@ function drawPanel(slide: any, x: number, y: number, w: number, h: number, title
 
   const bulletOpt = parsed.style === 'numbered' ? { type: 'number' as const } : true;
   const textItems = parsed.items.map((pt) => ({
-    text: pt,
+    text: stripBoldSyntax(pt),
     options: {
       bullet: bulletOpt,
       paraSpaceAfter: 6,
@@ -226,6 +228,205 @@ function drawPanel(slide: any, x: number, y: number, w: number, h: number, title
     color: C.ink,
     valign: 'top',
   });
+}
+
+interface ScorecardPillarMetric {
+  kpi_name: string;
+  unitType: UnitTypeValue;
+  targetVal: number;
+  actualVal: number | null;
+  evalRes: ReturnType<typeof evaluateMetricScore>;
+}
+
+interface ScorecardHeroPillar {
+  label: string;
+  value: string;
+  sub: string;
+  accent: string;
+}
+
+function buildScorecardPillars(opts: {
+  rows: ScorecardPillarMetric[];
+  primaryRow?: ScorecardPillarMetric;
+  overallScore: number;
+  achievedCount: number;
+  behindCount: number;
+  scoredCount: number;
+}): ScorecardHeroPillar[] {
+  const { rows, primaryRow, overallScore, achievedCount, behindCount, scoredCount } = opts;
+
+  // Pillar 1: Primary GMV / Omzet vs Target
+  const p1Value =
+    primaryRow && primaryRow.actualVal !== null
+      ? formatMetricValue(primaryRow.actualVal, primaryRow.unitType, primaryRow.kpi_name)
+      : '—';
+  const p1Sub = primaryRow
+    ? primaryRow.targetVal > 0
+      ? `Target ${formatMetricValue(primaryRow.targetVal, primaryRow.unitType, primaryRow.kpi_name)} (${primaryRow.evalRes.pct ?? 0}%)`
+      : 'Target Belum Diisi'
+    : 'Belum ada data KPI utama';
+  const p1Accent =
+    primaryRow && primaryRow.evalRes.kind === 'scored' ? evalColorHex(primaryRow.evalRes) : C.gold;
+
+  // Pillar 2: Ads Efficiency (ROAS + ACOS)
+  const roasRow = rows.find((r) => /\broas\b/i.test(r.kpi_name));
+  const acosRow = rows.find((r) => /(\bacos\b|persentase\s*iklan)/i.test(r.kpi_name));
+  const spendRow = rows.find((r) => /(spend\s*iklan|iklan\s*spend|biaya\s*marketing)/i.test(r.kpi_name));
+
+  const roasText =
+    roasRow && roasRow.actualVal !== null
+      ? formatMetricValue(roasRow.actualVal, roasRow.unitType, roasRow.kpi_name)
+      : '—';
+  const acosText =
+    acosRow && acosRow.actualVal !== null
+      ? formatMetricValue(acosRow.actualVal, acosRow.unitType, acosRow.kpi_name)
+      : '—';
+
+  let p2Value = '—';
+  if (roasRow && acosRow) {
+    p2Value = `ROAS ${roasText}  |  ACOS ${acosText}`;
+  } else if (roasRow) {
+    p2Value = `ROAS ${roasText}`;
+  } else if (acosRow) {
+    p2Value = `ACOS ${acosText}`;
+  } else if (spendRow && spendRow.actualVal !== null) {
+    p2Value = `Spend ${formatMetricValue(spendRow.actualVal, spendRow.unitType, spendRow.kpi_name)}`;
+  }
+
+  const p2SubParts: string[] = [];
+  if (roasRow && roasRow.targetVal > 0) {
+    p2SubParts.push(`Tgt ROAS ${formatMetricValue(roasRow.targetVal, roasRow.unitType, roasRow.kpi_name)}`);
+  }
+  if (acosRow && acosRow.targetVal > 0) {
+    p2SubParts.push(`Tgt ACOS <= ${formatMetricValue(acosRow.targetVal, acosRow.unitType, acosRow.kpi_name)}`);
+  }
+  if (p2SubParts.length === 0 && spendRow && spendRow.actualVal !== null) {
+    p2SubParts.push(`Spend ${formatMetricValue(spendRow.actualVal, spendRow.unitType, spendRow.kpi_name)}`);
+  }
+  const p2Sub = p2SubParts.length > 0 ? p2SubParts.join(' · ') : 'Efisiensi belanja iklan';
+  const adsBehind = [roasRow, acosRow].some(
+    (r) => r && (r.evalRes.status === 'behind' || r.evalRes.status === 'at_risk')
+  );
+  const adsHealthy = [roasRow, acosRow].some(
+    (r) => r && (r.evalRes.status === 'achieved' || r.evalRes.status === 'on_track')
+  );
+  const p2Accent = adsBehind ? C.amber : adsHealthy ? C.green : C.blue;
+
+  // Pillar 3: Output Konten / Order + Overall Achieved / Behind
+  const kontenRow = rows.find((r) => /konten\s*publish/i.test(r.kpi_name));
+  const orderRow = rows.find((r) => /total\s*order|^order\b/i.test(r.kpi_name));
+  const outParts: string[] = [];
+  if (orderRow && orderRow.actualVal !== null) {
+    outParts.push(`Order ${formatMetricValue(orderRow.actualVal, orderRow.unitType, orderRow.kpi_name)}`);
+  }
+  if (kontenRow && kontenRow.actualVal !== null) {
+    outParts.push(`Konten ${formatMetricValue(kontenRow.actualVal, kontenRow.unitType, kontenRow.kpi_name)}`);
+  }
+  const p3Value = outParts.length > 0 ? outParts.join('  ·  ') : `Score ${overallScore}%`;
+  const p3Sub = `Achieved ${achievedCount}/${scoredCount} · Behind ${behindCount} · Avg ${overallScore}%`;
+  const p3Accent = behindCount > 0 ? (behindCount >= 2 ? C.red : C.amber) : C.green;
+
+  return [
+    {
+      label: (primaryRow?.kpi_name || 'PRIMARY GMV / OMZET').toUpperCase(),
+      value: p1Value,
+      sub: p1Sub,
+      accent: p1Accent,
+    },
+    {
+      label: 'EFISIENSI IKLAN (ROAS & ACOS)',
+      value: p2Value,
+      sub: p2Sub,
+      accent: p2Accent,
+    },
+    {
+      label: 'OUTPUT & CAPAIAN SCORECARD',
+      value: p3Value,
+      sub: p3Sub,
+      accent: p3Accent,
+    },
+  ];
+}
+
+function drawScorecardHeroStrip(slide: any, pillars: ScorecardHeroPillar[]) {
+  const gap = 0.215;
+  const cardW = 3.9;
+  pillars.forEach((card, idx) => {
+    const cx = 0.6 + idx * (cardW + gap);
+    slide.addShape('roundRect', {
+      x: cx,
+      y: 1.24,
+      w: cardW,
+      h: 1.05,
+      fill: { color: C.card },
+      line: { color: C.border, pt: 1 },
+      rectRadius: 0.08,
+    });
+    slide.addShape('rect', { x: cx, y: 1.24, w: cardW, h: 0.05, fill: { color: card.accent } });
+    slide.addText(card.label, {
+      x: cx + 0.16,
+      y: 1.33,
+      w: cardW - 0.32,
+      h: 0.2,
+      fontFace: 'Calibri',
+      fontSize: 8.5,
+      bold: true,
+      color: C.muted,
+    });
+    slide.addText(card.value, {
+      x: cx + 0.16,
+      y: 1.54,
+      w: cardW - 0.32,
+      h: 0.38,
+      fontFace: 'Calibri',
+      fontSize: card.value.length > 24 ? 13.5 : 16,
+      bold: true,
+      color: card.accent,
+    });
+    slide.addText(card.sub, {
+      x: cx + 0.16,
+      y: 1.95,
+      w: cardW - 0.32,
+      h: 0.26,
+      fontFace: 'Calibri',
+      fontSize: 9,
+      color: C.muted,
+    });
+  });
+}
+
+function addMeetingNotesSlide(
+  pptx: PptxGenJS,
+  opts: {
+    meetingNotes: string;
+    brand: string;
+    period: string;
+    pageNum: number;
+    totalPages: number;
+  }
+) {
+  const slide = pptx.addSlide();
+  addSlideHeader(slide, {
+    kicker: 'Notulensi Meeting',
+    title: 'Notulensi & Keputusan Meeting',
+    brand: opts.brand,
+    period: opts.period,
+    pageNum: opts.pageNum,
+    totalPages: opts.totalPages,
+  });
+
+  const parsed = parseNarrativePoints(stripBoldSyntax(opts.meetingNotes));
+  const cleanItems = parsed.items.map((pt) => stripBoldSyntax(pt).trim()).filter(Boolean);
+
+  if (cleanItems.length > 10) {
+    const mid = Math.ceil(cleanItems.length / 2);
+    const leftText = cleanItems.slice(0, mid).map((it) => `- ${it}`).join('\n');
+    const rightText = cleanItems.slice(mid).map((it) => `- ${it}`).join('\n');
+    drawPanel(slide, 0.6, 1.32, 5.9, 5.4, 'Notulensi Meeting (Bagian 1)', leftText, C.gold);
+    drawPanel(slide, 6.83, 1.32, 5.9, 5.4, 'Notulensi Meeting (Bagian 2)', rightText, C.gold);
+  } else {
+    drawPanel(slide, 0.6, 1.32, 12.13, 5.4, 'Catatan & Keputusan Meeting', opts.meetingNotes, C.gold);
+  }
 }
 
 function addActionItemsSlides(
@@ -309,7 +510,7 @@ function addActionItemsSlides(
       }
       if (hasProof) metaTags.push('Bukti ✓');
 
-      const titleDisplay = `${a.title || '—'}${metaTags.length > 0 ? `\n[${metaTags.join('] [')}]` : ''}`;
+      const titleDisplay = `${stripBoldSyntax(a.title || '—')}${metaTags.length > 0 ? `\n[${metaTags.join('] [')}]` : ''}`;
       const effectiveDue = getEffectiveDueDate(a);
       const dueDisplay =
         a.revised_due_date && a.initial_due_date && a.revised_due_date !== a.initial_due_date
@@ -411,8 +612,11 @@ function buildWeeklyDeck(report: WeeklyDeckReportInput, kpiMeta: KpiMetaLookup) 
   const openActions = actions.filter((a) => a.status !== 'done').length;
   const actionChunks = chunkArray(actions, ACTION_ROWS_PER_SLIDE);
 
+  const meetingNotesClean = stripBoldSyntax(report.meeting_notes || '').trim();
+  const hasMeetingNotes = parseNarrativePoints(meetingNotesClean).items.length > 0;
+
   const kpiChunks = chunkArray(kpis, SCORECARD_ROWS_PER_SLIDE);
-  const totalPages = 1 + kpiChunks.length + 2 + actionChunks.length;
+  const totalPages = 1 + kpiChunks.length + 2 + (hasMeetingNotes ? 1 : 0) + actionChunks.length;
 
   // Slide 1
   const s1 = pptx.addSlide();
@@ -480,12 +684,21 @@ function buildWeeklyDeck(report: WeeklyDeckReportInput, kpiMeta: KpiMetaLookup) 
   if (report.review_notes) {
     s1.addShape('roundRect', { x: 0.7, y: 5.15, w: 11.93, h: 1.45, fill: { color: C.subtle }, line: { color: C.gold, pt: 1 }, rectRadius: 0.08 });
     s1.addText(`CATATAN REVIEW OWNER (${report.reviewed_by || 'Owner'})`, { x: 0.9, y: 5.3, w: 11.5, h: 0.28, fontFace: 'Calibri', fontSize: 10, bold: true, color: C.gold });
-    s1.addText(report.review_notes, { x: 0.9, y: 5.62, w: 11.5, h: 0.85, fontFace: 'Calibri', fontSize: 11.5, color: C.ink, valign: 'top' });
+    s1.addText(stripBoldSyntax(report.review_notes), { x: 0.9, y: 5.62, w: 11.5, h: 0.85, fontFace: 'Calibri', fontSize: 11.5, color: C.ink, valign: 'top' });
   }
   s1.addText('ZANEVA BrandOps — Executive Review Deck', { x: 0.7, y: 7.05, w: 6, h: 0.25, fontFace: 'Calibri', fontSize: 9, color: C.muted });
   s1.addText(`1 / ${totalPages}`, { x: 10.7, y: 7.05, w: 1.93, h: 0.25, fontFace: 'Calibri', fontSize: 9, bold: true, color: C.gold, align: 'right' });
 
-  // Slide 2+ (KPI Scorecard, paginated up to 11 rows per slide)
+  const weeklyPillars = buildScorecardPillars({
+    rows: kpis,
+    primaryRow: gmvKpi,
+    overallScore,
+    achievedCount,
+    behindCount,
+    scoredCount: scoredKpis.length,
+  });
+
+  // Slide 2+ (KPI Scorecard, paginated up to 9 rows per slide + top 3-pillar hero strip)
   kpiChunks.forEach((chunk, chunkIdx) => {
     const s2 = pptx.addSlide();
     addSlideHeader(s2, {
@@ -499,6 +712,9 @@ function buildWeeklyDeck(report: WeeklyDeckReportInput, kpiMeta: KpiMetaLookup) 
       pageNum: 2 + chunkIdx,
       totalPages,
     });
+    if (chunkIdx === 0) {
+      drawScorecardHeroStrip(s2, weeklyPillars);
+    }
     const kpiRows: any[] = [
       [
         { text: 'KPI', options: { bold: true, color: C.gold, fill: { color: C.subtle } } },
@@ -541,19 +757,19 @@ function buildWeeklyDeck(report: WeeklyDeckReportInput, kpiMeta: KpiMetaLookup) 
               align: 'center',
             },
           },
-          { text: k.notes || '—', options: { color: C.muted, fill: { color: rowBg } } },
+          { text: k.notes ? stripBoldSyntax(k.notes) : '—', options: { color: C.muted, fill: { color: rowBg } } },
         ]);
       });
     }
     s2.addTable(kpiRows, {
       x: 0.6,
-      y: 1.28,
+      y: chunkIdx === 0 ? 2.42 : 1.28,
       w: 12.13,
       fontFace: 'Calibri',
-      fontSize: 10.5,
+      fontSize: 10,
       border: { pt: 0.5, color: C.border },
       colW: [2.7, 1.9, 1.9, 1.1, 1.55, 2.98],
-      margin: [0.06, 0.08, 0.06, 0.08],
+      margin: [0.04, 0.08, 0.04, 0.08],
       valign: 'middle',
     });
   });
@@ -588,7 +804,18 @@ function buildWeeklyDeck(report: WeeklyDeckReportInput, kpiMeta: KpiMetaLookup) 
   drawPanel(s4, 6.83, 1.32, 5.9, 2.55, 'Action Plan (Narasi)', report.action_plan || '', C.gold);
   drawPanel(s4, 6.83, 4.17, 5.9, 2.55, 'Eskalasi ke Owner', report.eskalasi || 'Tidak ada eskalasi khusus minggu ini.', C.blue);
 
-  // Slide 5+ (Paginated Action Items)
+  // Optional Slide 5: Notulensi Meeting (before Action Items)
+  if (hasMeetingNotes) {
+    addMeetingNotesSlide(pptx, {
+      meetingNotes: meetingNotesClean,
+      brand: report.brand_name,
+      period: report.week_label,
+      pageNum: 4 + slideOffset,
+      totalPages,
+    });
+  }
+
+  // Slide 5+/6+ (Paginated Action Items)
   addActionItemsSlides(pptx, {
     actions,
     kicker: 'Komitmen Eksekusi',
@@ -596,7 +823,7 @@ function buildWeeklyDeck(report: WeeklyDeckReportInput, kpiMeta: KpiMetaLookup) 
     brand: report.brand_name,
     period: report.week_label,
     emptyMessage: 'Belum ada Action Item yang dicatat pada Weekly Report ini.',
-    startPageNum: 4 + slideOffset,
+    startPageNum: (hasMeetingNotes ? 5 : 4) + slideOffset,
     totalPages,
   });
 
@@ -670,8 +897,11 @@ function buildMonthlyDeck(report: MonthlyDeckReport, kpiMeta: KpiMetaLookup) {
   const monthlyActions = normalizeActionItems(report.action_items);
   const monthlyActionChunks = chunkArray(monthlyActions, ACTION_ROWS_PER_SLIDE);
 
+  const meetingNotesClean = stripBoldSyntax(report.meeting_notes || '').trim();
+  const hasMeetingNotes = parseNarrativePoints(meetingNotesClean).items.length > 0;
+
   const scorecardChunks = chunkArray(scorecard, SCORECARD_ROWS_PER_SLIDE);
-  const totalPages = 1 + scorecardChunks.length + 2 + monthlyActionChunks.length;
+  const totalPages = 1 + scorecardChunks.length + 2 + (hasMeetingNotes ? 1 : 0) + monthlyActionChunks.length;
 
   // Slide 1
   const s1 = pptx.addSlide();
@@ -739,12 +969,21 @@ function buildMonthlyDeck(report: MonthlyDeckReport, kpiMeta: KpiMetaLookup) {
   if (report.review_notes) {
     s1.addShape('roundRect', { x: 0.7, y: 5.15, w: 11.93, h: 1.45, fill: { color: C.subtle }, line: { color: C.gold, pt: 1 }, rectRadius: 0.08 });
     s1.addText(`CATATAN REVIEW OWNER (${report.reviewed_by || 'Owner'})`, { x: 0.9, y: 5.3, w: 11.5, h: 0.28, fontFace: 'Calibri', fontSize: 10, bold: true, color: C.gold });
-    s1.addText(report.review_notes, { x: 0.9, y: 5.62, w: 11.5, h: 0.85, fontFace: 'Calibri', fontSize: 11.5, color: C.ink, valign: 'top' });
+    s1.addText(stripBoldSyntax(report.review_notes), { x: 0.9, y: 5.62, w: 11.5, h: 0.85, fontFace: 'Calibri', fontSize: 11.5, color: C.ink, valign: 'top' });
   }
   s1.addText('ZANEVA BrandOps — Executive Review Deck', { x: 0.7, y: 7.05, w: 6, h: 0.25, fontFace: 'Calibri', fontSize: 9, color: C.muted });
   s1.addText(`1 / ${totalPages}`, { x: 10.7, y: 7.05, w: 1.93, h: 0.25, fontFace: 'Calibri', fontSize: 9, bold: true, color: C.gold, align: 'right' });
 
-  // Slide 2+ (Monthly Scorecard, paginated up to 11 rows per slide)
+  const monthlyPillars = buildScorecardPillars({
+    rows: scorecard,
+    primaryRow: gmvRow,
+    overallScore,
+    achievedCount,
+    behindCount,
+    scoredCount: scoredRows.length,
+  });
+
+  // Slide 2+ (Monthly Scorecard, paginated up to 9 rows per slide + top 3-pillar hero strip)
   scorecardChunks.forEach((chunk, chunkIdx) => {
     const s2 = pptx.addSlide();
     addSlideHeader(s2, {
@@ -758,6 +997,9 @@ function buildMonthlyDeck(report: MonthlyDeckReport, kpiMeta: KpiMetaLookup) {
       pageNum: 2 + chunkIdx,
       totalPages,
     });
+    if (chunkIdx === 0) {
+      drawScorecardHeroStrip(s2, monthlyPillars);
+    }
     const scRows: any[] = [
       [
         { text: 'KPI', options: { bold: true, color: C.gold, fill: { color: C.subtle } } },
@@ -814,13 +1056,13 @@ function buildMonthlyDeck(report: MonthlyDeckReport, kpiMeta: KpiMetaLookup) {
     }
     s2.addTable(scRows, {
       x: 0.6,
-      y: 1.28,
+      y: chunkIdx === 0 ? 2.42 : 1.28,
       w: 12.13,
       fontFace: 'Calibri',
-      fontSize: 10.5,
+      fontSize: 10,
       border: { pt: 0.5, color: C.border },
       colW: [3.0, 0.9, 2.25, 2.25, 1.33, 2.4],
-      margin: [0.06, 0.08, 0.06, 0.08],
+      margin: [0.04, 0.08, 0.04, 0.08],
       valign: 'middle',
     });
   });
@@ -839,7 +1081,18 @@ function buildMonthlyDeck(report: MonthlyDeckReport, kpiMeta: KpiMetaLookup) {
   drawPanel(s4, 0.6, 1.32, 5.9, 5.4, 'Insight Kompetitor', report.insight_kompetitor || '', C.blue);
   drawPanel(s4, 6.83, 1.32, 5.9, 5.4, 'Rencana Strategis Bulan Depan', report.rencana_strategis || '', C.gold);
 
-  // Slide 5+: Monthly Action Items (Paginated)
+  // Optional Slide 5: Notulensi Meeting (before Action Items)
+  if (hasMeetingNotes) {
+    addMeetingNotesSlide(pptx, {
+      meetingNotes: meetingNotesClean,
+      brand: report.brand_name,
+      period: report.month_label,
+      pageNum: 4 + slideOffset,
+      totalPages,
+    });
+  }
+
+  // Slide 5+/6+: Monthly Action Items (Paginated)
   addActionItemsSlides(pptx, {
     actions: monthlyActions,
     kicker: 'Komitmen Bulanan',
@@ -847,7 +1100,7 @@ function buildMonthlyDeck(report: MonthlyDeckReport, kpiMeta: KpiMetaLookup) {
     brand: report.brand_name,
     period: report.month_label,
     emptyMessage: 'Belum ada Action Item bulanan yang dicatat pada Monthly Report ini.',
-    startPageNum: 4 + slideOffset,
+    startPageNum: (hasMeetingNotes ? 5 : 4) + slideOffset,
     totalPages,
   });
 
