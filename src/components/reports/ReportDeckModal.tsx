@@ -85,6 +85,8 @@ type DeckProps =
       report: WeeklyDeckReport;
       canReview?: boolean;
       canUseAi?: boolean;
+      isDemo?: boolean;
+      initialDeckContext?: DeckContextResponse | null;
       onClose: () => void;
       onEdit?: () => void;
       onReview?: () => void;
@@ -100,6 +102,8 @@ type DeckProps =
       report: MonthlyDeckReport;
       canReview?: boolean;
       canUseAi?: boolean;
+      isDemo?: boolean;
+      initialDeckContext?: DeckContextResponse | null;
       onClose: () => void;
       onEdit?: () => void;
       onReview?: () => void;
@@ -684,6 +688,8 @@ export default function ReportDeckModal(props: DeckProps) {
     mode,
     canReview,
     canUseAi,
+    isDemo,
+    initialDeckContext,
     onClose,
     onEdit,
     onReview,
@@ -700,7 +706,7 @@ export default function ReportDeckModal(props: DeckProps) {
   const [exporting, setExporting] = useState(false);
 
   // Context & AI Co-Pilot state
-  const [deckContext, setDeckContext] = useState<DeckContextResponse | null>(null);
+  const [deckContext, setDeckContext] = useState<DeckContextResponse | null>(() => initialDeckContext ?? null);
   const [contextLoading, setContextLoading] = useState(false);
   const [aiAnalysis, setAiAnalysis] = useState<AiAnalysisResult | null>(() =>
     normalizeAiAnalysis(props.report.ai_analysis)
@@ -795,7 +801,12 @@ export default function ReportDeckModal(props: DeckProps) {
 
   // Fetch 4-period trends, daily activity summary & AI config status
   useEffect(() => {
-    if (!props.report.id) return;
+    if (initialDeckContext) {
+      setDeckContext(initialDeckContext);
+      setContextLoading(false);
+      return;
+    }
+    if (isDemo || !props.report.id) return;
     const ctrl = new AbortController();
     setContextLoading(true);
     fetch(
@@ -818,7 +829,7 @@ export default function ReportDeckModal(props: DeckProps) {
       });
 
     return () => ctrl.abort();
-  }, [mode, props.report.id]);
+  }, [mode, props.report.id, isDemo, initialDeckContext]);
 
   // Keep selectedKpiName valid
   useEffect(() => {
@@ -923,6 +934,12 @@ export default function ReportDeckModal(props: DeckProps) {
 
   async function handleRunAiAnalysis(force = false) {
     if (!gate.allowed || aiLoading) return;
+    if (isDemo) {
+      const demoSnapshot = normalizeAiAnalysis(props.report.ai_analysis);
+      if (demoSnapshot) setAiAnalysis(demoSnapshot);
+      setAiNotesAppliedMsg('Mode Demo: menampilkan hasil analisa AI Co-Pilot simulasi (di laporan nyata akan memanggil OpenRouter).');
+      return;
+    }
     setAiLoading(true);
     setAiError(null);
     setAiNotesAppliedMsg(null);
@@ -2398,10 +2415,15 @@ export default function ReportDeckModal(props: DeckProps) {
             <X className="w-4 h-4" />
           </button>
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <span className="text-[10px] font-mono font-bold uppercase tracking-widest px-2 py-0.5 rounded bg-[#2A2216] text-[#D7AF7C] border border-[#D7AF7C]/40">
                 {mode === 'weekly' ? 'WRM' : 'MRM'}
               </span>
+              {isDemo && (
+                <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-400/40">
+                  Mode Demo (Simulasi)
+                </span>
+              )}
               <span className="font-display font-bold text-sm text-white truncate">{brandName}</span>
             </div>
             <div className="text-xs text-neutral-400 font-mono truncate">{periodLabel}</div>

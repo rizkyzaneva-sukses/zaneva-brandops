@@ -11,6 +11,7 @@ import {
   Plus,
   Presentation,
   RefreshCw,
+  Sparkles,
   Upload,
   X,
 } from 'lucide-react';
@@ -18,7 +19,8 @@ import BulletPointsInput from '@/components/reports/BulletPointsInput';
 import FormattedNumberInput from '@/components/ui/FormattedNumberInput';
 import SearchableSelect from '@/components/ui/SearchableSelect';
 import ReportDeckModal, { type LiveMeetingActionInput } from '@/components/reports/ReportDeckModal';
-import { exportWeeklyPptx } from '@/lib/exportPptx';
+import { exportWeeklyPptx, type WeeklyDeckReport } from '@/lib/exportPptx';
+import { createDemoWeeklyReport, DEMO_WEEKLY_DECK_CONTEXT } from '@/lib/demoDeckData';
 import type { AiAnalysisResult } from '@/lib/aiCopilotShared';
 import {
   CARRY_OVER_DISPOSITION_OPTIONS,
@@ -256,6 +258,7 @@ export default function WeeklyReportPage() {
   const [reviewDecision, setReviewDecision] = useState<'reviewed' | 'needs_revision'>('reviewed');
   const [reviewNotes, setReviewNotes] = useState('');
   const [presentingReport, setPresentingReport] = useState<WeeklyReport | null>(null);
+  const [demoDeckReport, setDemoDeckReport] = useState<WeeklyDeckReport | null>(null);
   const [exportingId, setExportingId] = useState<string | null>(null);
 
   const currentYear = new Date().getFullYear();
@@ -2593,6 +2596,15 @@ export default function WeeklyReportPage() {
               />
             </div>
           )}
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => setDemoDeckReport(createDemoWeeklyReport(user?.brand_id))}
+            title="Lihat contoh interaktif hasil akhir WRM (data simulasi, tidak mengubah database)"
+          >
+            <Sparkles className="w-4 h-4 text-[#7A5223] dark:text-[#D7AF7C]" />
+            Demo WRM
+          </button>
           <button className="btn btn-primary" onClick={openCreate}>
             {isStaff ? '📝 Isi Kontribusi WRM (H-1)' : '+ Buat Weekly Report'}
           </button>
@@ -2901,6 +2913,77 @@ export default function WeeklyReportPage() {
             />
           );
         })()}
+
+      {demoDeckReport && (
+        <ReportDeckModal
+          mode="weekly"
+          isDemo={true}
+          initialDeckContext={DEMO_WEEKLY_DECK_CONTEXT}
+          report={demoDeckReport}
+          canUseAi={true}
+          onClose={() => setDemoDeckReport(null)}
+          onAddMeetingAction={async (item) => {
+            const added = createActionItem({
+              title: item.title,
+              owner: item.owner || user?.full_name || 'Tim',
+              owner_role: item.owner_role || '',
+              due_date: item.due_date || '',
+              initial_due_date: item.due_date || '',
+              kpi_name: item.kpi_name || '',
+              source: item.source,
+              approved_by: item.source === 'meeting_decision' ? user?.full_name || 'Owner / BM' : '',
+              status: 'open',
+            });
+            setDemoDeckReport((prev) =>
+              prev ? { ...prev, action_items: [...normalizeActionItems(prev.action_items), added] } : prev
+            );
+            showToast('✅ [Demo] Keputusan ditambahkan ke slide (simulasi lokal)');
+          }}
+          onToggleActionStatus={async (actionId, status) => {
+            setDemoDeckReport((prev) => {
+              if (!prev) return prev;
+              const nextActions = normalizeActionItems(prev.action_items).map((a) =>
+                a.id === actionId
+                  ? {
+                      ...a,
+                      status,
+                      ...(status === 'done' && !a.proof_url
+                        ? { proof_url: 'https://contoh-bukti-demo.local', proof_name: 'Bukti_Demo.png' }
+                        : {}),
+                    }
+                  : a
+              );
+              return { ...prev, action_items: nextActions };
+            });
+            showToast(`✅ [Demo] Status action diubah ke ${status}`);
+          }}
+          onSaveMeetingNotes={async (notes) => {
+            setDemoDeckReport((prev) => (prev ? { ...prev, meeting_notes: notes } : prev));
+            showToast('✅ [Demo] Notulensi Live diperbarui (simulasi lokal)');
+          }}
+          onApproveActionItem={async (actionId, approved) => {
+            setDemoDeckReport((prev) => {
+              if (!prev) return prev;
+              const nextActions = normalizeActionItems(prev.action_items).map((a) =>
+                a.id === actionId ? { ...a, approved_by: approved ? user?.full_name || 'BM / Owner' : '' } : a
+              );
+              return { ...prev, action_items: nextActions };
+            });
+            showToast(approved ? '✅ [Demo] Usulan Tim disahkan' : '↩️ [Demo] Pengesahan dibatalkan');
+          }}
+          onApplyAiKpiNotes={async (notesByKpi) => {
+            setDemoDeckReport((prev) => {
+              if (!prev) return prev;
+              const nextKpis = prev.kpis.map((k) => {
+                const matched = notesByKpi[k.kpi_name];
+                return matched ? { ...k, notes: matched } : k;
+              });
+              return { ...prev, kpis: nextKpis };
+            });
+            showToast('✅ [Demo] Catatan AI diterapkan ke Scorecard');
+          }}
+        />
+      )}
 
       {toast && <div className={`toast ${toast.startsWith('❌') ? 'toast-error' : 'toast-success'}`}>{toast}</div>}
     </div>

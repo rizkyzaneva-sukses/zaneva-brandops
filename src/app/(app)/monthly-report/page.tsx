@@ -2,13 +2,14 @@
 
 import { useState, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { Download, Presentation } from 'lucide-react';
+import { Download, Presentation, Sparkles } from 'lucide-react';
 import BulletPointsInput from '@/components/reports/BulletPointsInput';
 import FormattedNumberInput from '@/components/ui/FormattedNumberInput';
 import SearchableSelect from '@/components/ui/SearchableSelect';
 import MonthlyRekapWorkspace from '@/components/rekap/MonthlyRekapWorkspace';
 import ReportDeckModal, { type LiveMeetingActionInput } from '@/components/reports/ReportDeckModal';
-import { exportMonthlyPptx } from '@/lib/exportPptx';
+import { exportMonthlyPptx, type MonthlyDeckReport } from '@/lib/exportPptx';
+import { createDemoMonthlyReport, DEMO_MONTHLY_DECK_CONTEXT } from '@/lib/demoDeckData';
 import type { AiAnalysisResult } from '@/lib/aiCopilotShared';
 import {
   getMonthOptions,
@@ -147,6 +148,7 @@ function MonthlyReportContent() {
   const [reviewDecision, setReviewDecision] = useState<'reviewed' | 'needs_revision'>('reviewed');
   const [reviewNotes, setReviewNotes] = useState('');
   const [presentingReport, setPresentingReport] = useState<MonthlyReport | null>(null);
+  const [demoDeckReport, setDemoDeckReport] = useState<MonthlyDeckReport | null>(null);
   const [exportingId, setExportingId] = useState<string | null>(null);
   const currentYear = new Date().getFullYear();
   const [selectedYearFilter, setSelectedYearFilter] = useState<string>(String(currentYear));
@@ -916,7 +918,70 @@ function MonthlyReportContent() {
           <button className="btn btn-secondary" onClick={() => handleSave('draft')} disabled={saving}>💾 Simpan Draft</button>
           <button className="btn btn-primary" onClick={() => handleSave('submitted')} disabled={saving}>✅ Submit Monthly Report</button>
         </div>
-        {toast && <div className={`toast ${toast.startsWith('❌') ? 'toast-error' : 'toast-success'}`}>{toast}</div>}
+        {demoDeckReport && (
+        <ReportDeckModal
+          mode="monthly"
+          isDemo={true}
+          initialDeckContext={DEMO_MONTHLY_DECK_CONTEXT}
+          report={demoDeckReport}
+          canUseAi={true}
+          onClose={() => setDemoDeckReport(null)}
+          onAddMeetingAction={async (item) => {
+            const added = createActionItem({
+              title: item.title,
+              owner: item.owner || 'Tim',
+              owner_role: item.owner_role || '',
+              due_date: item.due_date || '',
+              initial_due_date: item.due_date || '',
+              kpi_name: item.kpi_name || '',
+              source: item.source,
+              approved_by: item.source === 'meeting_decision' ? 'Owner / BM' : '',
+              status: 'open',
+            });
+            setDemoDeckReport((prev) =>
+              prev ? { ...prev, action_items: [...normalizeActionItems(prev.action_items), added] } : prev
+            );
+            setToast('✅ [Demo] Keputusan MRM ditambahkan (simulasi lokal)');
+            setTimeout(() => setToast(''), 3000);
+          }}
+          onToggleActionStatus={async (actionId, status) => {
+            setDemoDeckReport((prev) => {
+              if (!prev) return prev;
+              const nextActions = normalizeActionItems(prev.action_items).map((a) =>
+                a.id === actionId
+                  ? {
+                      ...a,
+                      status,
+                      ...(status === 'done' && !a.proof_url
+                        ? { proof_url: 'https://contoh-bukti-demo.local', proof_name: 'Bukti_Demo.pdf' }
+                        : {}),
+                    }
+                  : a
+              );
+              return { ...prev, action_items: nextActions };
+            });
+            setToast(`✅ [Demo] Status action diubah ke ${status}`);
+            setTimeout(() => setToast(''), 2500);
+          }}
+          onSaveMeetingNotes={async (notes) => {
+            setDemoDeckReport((prev) => (prev ? { ...prev, meeting_notes: notes } : prev));
+            setToast('✅ [Demo] Notulensi Live MRM diperbarui (simulasi lokal)');
+            setTimeout(() => setToast(''), 3000);
+          }}
+          onApproveActionItem={async (actionId, approved) => {
+            setDemoDeckReport((prev) => {
+              if (!prev) return prev;
+              const nextActions = normalizeActionItems(prev.action_items).map((a) =>
+                a.id === actionId ? { ...a, approved_by: approved ? 'BM / Owner' : '' } : a
+              );
+              return { ...prev, action_items: nextActions };
+            });
+            setToast(approved ? '✅ [Demo] Usulan Tim disahkan' : '↩️ [Demo] Pengesahan dibatalkan');
+            setTimeout(() => setToast(''), 2500);
+          }}
+        />
+      )}
+      {toast && <div className={`toast ${toast.startsWith('❌') ? 'toast-error' : 'toast-success'}`}>{toast}</div>}
         {presentingReport && (() => {
           const deckLocked = isArchivedMonth(presentingReport.month_year);
           return (
@@ -983,7 +1048,18 @@ function MonthlyReportContent() {
             Rekap bulanan 3-Layer (KPI Utama, Daily Activity, OKR &amp; Project) serta Laporan MRM &amp; Presentasi PPT
           </p>
         </div>
-        <button className="btn btn-primary" onClick={openNewMonthlyForm}>+ Buat Monthly Report</button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => setDemoDeckReport(createDemoMonthlyReport(user?.brand_id))}
+            title="Lihat contoh interaktif hasil akhir MRM (data simulasi, tidak mengubah database)"
+          >
+            <Sparkles className="w-4 h-4 text-[#7A5223] dark:text-[#D7AF7C]" />
+            Demo MRM
+          </button>
+          <button className="btn btn-primary" onClick={openNewMonthlyForm}>+ Buat Monthly Report</button>
+        </div>
       </div>
 
       {/* Top Workspace View Switcher */}
@@ -1216,6 +1292,69 @@ function MonthlyReportContent() {
         />
         );
       })()}
+      {demoDeckReport && (
+        <ReportDeckModal
+          mode="monthly"
+          isDemo={true}
+          initialDeckContext={DEMO_MONTHLY_DECK_CONTEXT}
+          report={demoDeckReport}
+          canUseAi={true}
+          onClose={() => setDemoDeckReport(null)}
+          onAddMeetingAction={async (item) => {
+            const added = createActionItem({
+              title: item.title,
+              owner: item.owner || 'Tim',
+              owner_role: item.owner_role || '',
+              due_date: item.due_date || '',
+              initial_due_date: item.due_date || '',
+              kpi_name: item.kpi_name || '',
+              source: item.source,
+              approved_by: item.source === 'meeting_decision' ? 'Owner / BM' : '',
+              status: 'open',
+            });
+            setDemoDeckReport((prev) =>
+              prev ? { ...prev, action_items: [...normalizeActionItems(prev.action_items), added] } : prev
+            );
+            setToast('✅ [Demo] Keputusan MRM ditambahkan (simulasi lokal)');
+            setTimeout(() => setToast(''), 3000);
+          }}
+          onToggleActionStatus={async (actionId, status) => {
+            setDemoDeckReport((prev) => {
+              if (!prev) return prev;
+              const nextActions = normalizeActionItems(prev.action_items).map((a) =>
+                a.id === actionId
+                  ? {
+                      ...a,
+                      status,
+                      ...(status === 'done' && !a.proof_url
+                        ? { proof_url: 'https://contoh-bukti-demo.local', proof_name: 'Bukti_Demo.pdf' }
+                        : {}),
+                    }
+                  : a
+              );
+              return { ...prev, action_items: nextActions };
+            });
+            setToast(`✅ [Demo] Status action diubah ke ${status}`);
+            setTimeout(() => setToast(''), 2500);
+          }}
+          onSaveMeetingNotes={async (notes) => {
+            setDemoDeckReport((prev) => (prev ? { ...prev, meeting_notes: notes } : prev));
+            setToast('✅ [Demo] Notulensi Live MRM diperbarui (simulasi lokal)');
+            setTimeout(() => setToast(''), 3000);
+          }}
+          onApproveActionItem={async (actionId, approved) => {
+            setDemoDeckReport((prev) => {
+              if (!prev) return prev;
+              const nextActions = normalizeActionItems(prev.action_items).map((a) =>
+                a.id === actionId ? { ...a, approved_by: approved ? 'BM / Owner' : '' } : a
+              );
+              return { ...prev, action_items: nextActions };
+            });
+            setToast(approved ? '✅ [Demo] Usulan Tim disahkan' : '↩️ [Demo] Pengesahan dibatalkan');
+            setTimeout(() => setToast(''), 2500);
+          }}
+        />
+      )}
       {toast && <div className={`toast ${toast.startsWith('❌') ? 'toast-error' : 'toast-success'}`}>{toast}</div>}
     </div>
   );
