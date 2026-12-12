@@ -3,16 +3,25 @@ import { getIronSession } from 'iron-session';
 import { cookies } from 'next/headers';
 import { prisma } from '@/lib/prisma';
 import { sessionOptions, SessionData } from '@/lib/session';
-import { getBusinessNow, type ProjectStatusValue } from '@/lib/utils';
+import { getBusinessNow, isStaffRole, type ProjectStatusValue } from '@/lib/utils';
 import { extractYearFromDate, isYearArchived } from '@/lib/yearArchive';
 
-const ALLOWED_ROLES = ['owner', 'admin', 'brand_manager'];
+const ALL_AUTHENTICATED_ROLES = [
+  'owner',
+  'admin',
+  'brand_manager',
+  'creative',
+  'public_relation',
+  'admin_marketplace',
+  'rnd',
+];
+const MANAGER_ROLES = ['owner', 'admin', 'brand_manager'];
 const VALID_STATUSES = new Set<string>(['TODO', 'IN_PROGRESS', 'DONE']);
 
 export async function GET(req: NextRequest) {
   const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
   if (!session.user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!ALLOWED_ROLES.includes(session.user.role)) {
+  if (!ALL_AUTHENTICATED_ROLES.includes(session.user.role)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -23,13 +32,13 @@ export async function GET(req: NextRequest) {
   const monthYearParam = searchParams.get('month_year')?.trim();
 
   const where: Record<string, unknown> = {};
-  if (session.user.role === 'brand_manager') {
+  if (['owner', 'admin'].includes(session.user.role)) {
+    if (brandParam) where.brand_id = brandParam;
+  } else {
     if (!session.user.brand_id) {
-      return NextResponse.json({ error: 'Brand tidak terikat ke akun Brand Manager' }, { status: 403 });
+      return NextResponse.json({ error: 'Brand tidak terikat ke akun pengguna' }, { status: 403 });
     }
     where.brand_id = session.user.brand_id;
-  } else if (brandParam) {
-    where.brand_id = brandParam;
   }
 
   if (yearParam && yearParam !== 'all' && /^\d{4}$/.test(yearParam)) {
@@ -59,7 +68,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
   if (!session.user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!ALLOWED_ROLES.includes(session.user.role)) {
+  if (!MANAGER_ROLES.includes(session.user.role)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -139,7 +148,7 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
   if (!session.user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!ALLOWED_ROLES.includes(session.user.role)) {
+  if (!ALL_AUTHENTICATED_ROLES.includes(session.user.role)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -150,7 +159,8 @@ export async function PATCH(req: NextRequest) {
   const existing = await prisma.projectEntry.findUnique({ where: { id } });
   if (!existing) return NextResponse.json({ error: 'Project tidak ditemukan' }, { status: 404 });
 
-  if (session.user.role === 'brand_manager' && existing.brand_id !== session.user.brand_id) {
+  const isOwnerOrAdmin = ['owner', 'admin'].includes(session.user.role);
+  if (!isOwnerOrAdmin && (!session.user.brand_id || existing.brand_id !== session.user.brand_id)) {
     return NextResponse.json({ error: 'Hanya project brand sendiri yang bisa diubah' }, { status: 403 });
   }
 
@@ -164,8 +174,27 @@ export async function PATCH(req: NextRequest) {
   }
 
   const updateData: Record<string, unknown> = {};
+  const staffOnly = isStaffRole(session.user.role);
 
-  if (data.year !== undefined) {
+  if (staffOnly) {
+    const attemptedRestrictedChange =
+      (data.name !== undefined && String(data.name || '').trim() !== existing.name) ||
+      (data.deliverable !== undefined && String(data.deliverable || '').trim() !== existing.deliverable) ||
+      (data.owner_name !== undefined && String(data.owner_name || '').trim() !== existing.owner_name) ||
+      (data.deadline !== undefined && (data.deadline ? String(data.deadline).trim() : null) !== existing.deadline) ||
+      (data.year !== undefined && parseInt(String(data.year), 10) !== existing.year) ||
+      (data.month_year !== undefined && (data.month_year ? String(data.month_year).trim() : null) !== existing.month_year) ||
+      (data.kpi_item_id !== undefined && (data.kpi_item_id ? String(data.kpi_item_id).trim() : null) !== existing.kpi_item_id);
+
+    if (attemptedRestrictedChange) {
+      return NextResponse.json(
+        { error: 'Staff hanya dapat memperbarui status dan catatan project.' },
+        { status: 403 }
+      );
+    }
+  }
+
+  if (!staffOnly && data.year !== undefined) {
     const nextYear = parseInt(String(data.year), 10);
     if (!Number.isFinite(nextYear) || nextYear < 2020 || nextYear > 2100) {
       return NextResponse.json({ error: 'Tahun tidak valid' }, { status: 400 });
@@ -187,19 +216,19 @@ export async function PATCH(req: NextRequest) {
     updateData.status = nextStatus as ProjectStatusValue;
   }
 
-  if (data.name !== undefined) {
+  if (!staffOnly && data.name !== undefined) {
     const nm = String(data.name || '').trim();
     if (!nm) return NextResponse.json({ error: 'Nama project tidak boleh kosong' }, { status: 400 });
     updateData.name = nm;
   }
 
-  if (data.deliverable !== undefined) updateData.deliverable = String(data.deliverable || '').trim();
-  if (data.owner_name !== undefined) updateData.owner_name = String(data.owner_name || '').trim();
-  if (data.deadline !== undefined) updateData.deadline = data.deadline ? String(data.deadline).trim() : null;
-  if (data.month_year !== undefined) updateData.month_year = data.month_year ? String(data.month_year).trim() : null;
+  if (!staffOnly && data.deliverable !== undefined) updateData.deliverable = String(data.deliverable || '').trim();
+  if (!staffOnly && data.owner_name !== undefined) updateData.owner_name = String(data.owner_name || '').trim();
+  if (!staffOnly && data.deadline !== undefined) updateData.deadline = data.deadline ? String(data.deadline).trim() : null;
+  if (!staffOnly && data.month_year !== undefined) updateData.month_year = data.month_year ? String(data.month_year).trim() : null;
   if (data.notes !== undefined) updateData.notes = data.notes ? String(data.notes).trim() : null;
 
-  if (data.kpi_item_id !== undefined) {
+  if (!staffOnly && data.kpi_item_id !== undefined) {
     const kpiId = data.kpi_item_id ? String(data.kpi_item_id).trim() : null;
     if (kpiId) {
       const kpi = await prisma.kpiItem.findUnique({ where: { id: kpiId }, select: { id: true } });
@@ -222,7 +251,7 @@ export async function PATCH(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
   if (!session.user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!ALLOWED_ROLES.includes(session.user.role)) {
+  if (!MANAGER_ROLES.includes(session.user.role)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 

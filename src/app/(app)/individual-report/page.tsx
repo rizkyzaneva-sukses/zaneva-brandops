@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { formatDateShort, getBusinessDateISO, parseBusinessDate, ROLE_LABELS, ROLE_CLASS } from '@/lib/utils';
+import SearchableSelect from '@/components/ui/SearchableSelect';
 
 interface UserStat { user_id: string; user_name: string; user_role: string; brand_name: string; total: number; pagi: number; sore: number; complete: number; compliance: number; }
 interface Brand { id: string; name: string; }
@@ -117,12 +118,15 @@ export default function IndividualReportPage() {
       {/* Filter */}
       <div className="card" style={{ marginBottom: 20 }}>
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-          <div>
+          <div style={{ minWidth: 190 }}>
             <label style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)', marginBottom: 4, fontWeight: 600, textTransform: 'uppercase' }}>Brand</label>
-            <select className="input" style={{ width: 'auto' }} value={filterBrand} onChange={e => setFilterBrand(e.target.value)}>
-              <option value="">Semua Brand</option>
-              {brands.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
-            </select>
+            <SearchableSelect
+              value={filterBrand}
+              onChange={(val) => setFilterBrand(val)}
+              allowClear
+              placeholder="Semua Brand"
+              options={[{ value: '', label: 'Semua Brand' }, ...brands.map((b) => ({ value: b.id, label: b.name }))]}
+            />
           </div>
           <div>
             <label style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)', marginBottom: 4, fontWeight: 600, textTransform: 'uppercase' }}>Dari Tanggal</label>
@@ -132,12 +136,16 @@ export default function IndividualReportPage() {
             <label style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)', marginBottom: 4, fontWeight: 600, textTransform: 'uppercase' }}>Sampai Tanggal</label>
             <input className="input" type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} />
           </div>
-          <div>
+          <div style={{ minWidth: 185 }}>
             <label style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)', marginBottom: 4, fontWeight: 600, textTransform: 'uppercase' }}>Hari Kerja</label>
-            <select className="input" style={{ width: 'auto' }} value={workWeekMode} onChange={e => setWorkWeekMode(e.target.value as '6days' | '5days')}>
-              <option value="6days">Sen–Sab (6 hari)</option>
-              <option value="5days">Sen–Jum (5 hari)</option>
-            </select>
+            <SearchableSelect
+              value={workWeekMode}
+              onChange={(val) => setWorkWeekMode((val as '6days' | '5days') || '6days')}
+              options={[
+                { value: '6days', label: 'Sen–Sab (6 hari)' },
+                { value: '5days', label: 'Sen–Jum (5 hari)' },
+              ]}
+            />
           </div>
           <button className="btn btn-primary" onClick={fetchStats} disabled={loading}>
             {loading ? 'Memuat...' : '🔍 Analisis'}

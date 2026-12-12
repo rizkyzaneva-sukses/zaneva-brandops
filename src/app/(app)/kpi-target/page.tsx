@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { getCurrentWeek, getWeekOptions, formatNum, parseNum, getBusinessDateISO } from '@/lib/utils';
 import FormattedNumberInput from '@/components/ui/FormattedNumberInput';
+import SearchableSelect from '@/components/ui/SearchableSelect';
 
 interface Brand { id: string; name: string; }
 interface KpiItem { id: string; name: string; unit: string; category: string; order_num: number; }
@@ -116,19 +117,25 @@ export default function KpiTargetPage() {
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 16 }}>
           <div>
             <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Brand</label>
-            <select className="input" value={selectedBrand} onChange={e => setSelectedBrand(e.target.value)}>
-              {brands.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
-            </select>
+            <SearchableSelect
+              value={selectedBrand}
+              onChange={(val) => setSelectedBrand(val)}
+              placeholder="Pilih Brand"
+              options={brands.map((b) => ({ value: b.id, label: b.name }))}
+            />
           </div>
           <div>
             <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Minggu</label>
-            <select className="input" value={selectedWeek} onChange={e => setSelectedWeek(e.target.value)}>
-              {weekOptions.map(w => (
-                <option key={w.week_label} value={w.week_label}>
-                  {w.week_label}{w.week_start > todayISO ? ' (Akan Datang)' : w.week_label === week.week_label ? ' (Minggu Ini)' : ''}
-                </option>
-              ))}
-            </select>
+            <SearchableSelect
+              value={selectedWeek}
+              onChange={(val) => setSelectedWeek(val)}
+              placeholder="Pilih Minggu"
+              options={weekOptions.map((w) => ({
+                value: w.week_label,
+                label: w.week_label,
+                badge: w.week_start > todayISO ? 'Akan Datang' : w.week_label === week.week_label ? 'Minggu Ini' : undefined,
+              }))}
+            />
           </div>
         </div>
 

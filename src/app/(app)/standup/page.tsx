@@ -548,13 +548,14 @@ function StandupContent() {
                           value={contentLog[row.key]?.title || ''}
                           onChange={e => setContentLog(p => ({ ...p, [row.key]: { ...p[row.key], title: e.target.value } }))}
                         />
-                        <select className="input" disabled={isSubmitted && !isEditingSubmitted}
+                        <SearchableSelect
+                          disabled={isSubmitted && !isEditingSubmitted}
                           value={contentLog[row.key]?.status || ''}
-                          onChange={e => setContentLog(p => ({ ...p, [row.key]: { ...p[row.key], status: e.target.value } }))}
-                        >
-                          <option value="">Status</option>
-                          {CONTENT_STATUS_OPTIONS.map(s => <option key={s} value={s}>{s}</option>)}
-                        </select>
+                          onChange={(val) => setContentLog(p => ({ ...p, [row.key]: { ...p[row.key], status: val } }))}
+                          placeholder="Status"
+                          allowClear
+                          options={CONTENT_STATUS_OPTIONS.map((s) => ({ value: s, label: s }))}
+                        />
                         <input className="input" placeholder="Catatan" disabled={isSubmitted && !isEditingSubmitted}
                           value={contentLog[row.key]?.notes || ''}
                           onChange={e => setContentLog(p => ({ ...p, [row.key]: { ...p[row.key], notes: e.target.value } }))}

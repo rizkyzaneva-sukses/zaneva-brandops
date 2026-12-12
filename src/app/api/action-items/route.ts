@@ -4,18 +4,153 @@ import { cookies } from 'next/headers';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { sessionOptions, SessionData } from '@/lib/session';
+import { createInAppNotifications } from '@/lib/opsAlerts';
 import {
   getBusinessDateISO,
+  getEffectiveDueDate,
+  isActionItemCarryOver,
   normalizeActionItems,
+  validateActionItemTransition,
+  type ActionItem,
   type ActionItemSource,
   type ActionItemStatus,
+  type CarryOverDisposition,
+  type RootCauseTag,
 } from '@/lib/utils';
-import { extractYearFromDate, getArchivedYearSet } from '@/lib/yearArchive';
+import { extractYearFromDate, getArchivedYearSet, isYearArchived } from '@/lib/yearArchive';
+
+const ALL_AUTHENTICATED_ROLES = [
+  'owner',
+  'admin',
+  'brand_manager',
+  'creative',
+  'public_relation',
+  'admin_marketplace',
+  'rnd',
+] as const;
+const MANAGER_ROLES = ['owner', 'admin', 'brand_manager'] as const;
+const VALID_CARRY_OVER_ACTIONS = new Set<string>(['lanjut', 'tunda', 'batalkan', 'eskalasi_h1']);
+
+interface ActionTrackerRow {
+  id: string;
+  report_id: string;
+  report_type: 'weekly' | 'monthly';
+  report_year: number;
+  is_carryover: boolean;
+  is_carry_over: boolean;
+  is_archived_year: boolean;
+  brand_id: string;
+  brand_name: string;
+  week_label: string;
+  week_start: string;
+  report_status: string;
+  title: string;
+  owner: string;
+  owner_role: string;
+  due_date: string;
+  initial_due_date: string;
+  revised_due_date: string;
+  effective_due_date: string;
+  status: ActionItemStatus;
+  source: ActionItemSource;
+  approved_by: string;
+  kpi_name: string;
+  root_cause_tag: RootCauseTag | '';
+  proof_url: string;
+  proof_name: string;
+  carry_over_action: CarryOverDisposition | '';
+  notes: string;
+  is_overdue: boolean;
+}
+
+function buildActionTrackerRows(params: {
+  reportId: string;
+  reportType: 'weekly' | 'monthly';
+  reportYear: number;
+  brandId: string;
+  brandName: string;
+  periodLabel: string;
+  periodStart: string;
+  reportStatus: string;
+  rawActionItems: unknown;
+  selectedYear: number | null;
+  includeCarryover: boolean;
+  statusFilter: string | null;
+  archivedYears: Set<number>;
+  today: string;
+}): ActionTrackerRow[] {
+  const {
+    reportId,
+    reportType,
+    reportYear,
+    brandId,
+    brandName,
+    periodLabel,
+    periodStart,
+    reportStatus,
+    rawActionItems,
+    selectedYear,
+    includeCarryover,
+    statusFilter,
+    archivedYears,
+    today,
+  } = params;
+
+  const isYearCarryover = selectedYear !== null && reportYear < selectedYear;
+  const normalized = normalizeActionItems(rawActionItems);
+  const out: ActionTrackerRow[] = [];
+
+  for (const a of normalized) {
+    if (!a.title.trim()) continue;
+    if (isYearCarryover && (!includeCarryover || a.status === 'done')) continue;
+    if (statusFilter && a.status !== statusFilter) continue;
+
+    const initialDueDate = a.initial_due_date || a.due_date || '';
+    const revisedDueDate = a.revised_due_date || '';
+    const effectiveDueDate = getEffectiveDueDate(a);
+    const isItemCarryOver = isActionItemCarryOver(a, today);
+    const isOverdue = a.status !== 'done' && Boolean(effectiveDueDate) && effectiveDueDate < today;
+
+    out.push({
+      id: a.id,
+      report_id: reportId,
+      report_type: reportType,
+      report_year: reportYear,
+      is_carryover: isYearCarryover,
+      is_carry_over: isItemCarryOver,
+      is_archived_year: archivedYears.has(reportYear),
+      brand_id: brandId,
+      brand_name: brandName,
+      week_label: periodLabel,
+      week_start: periodStart,
+      report_status: reportStatus,
+      title: a.title,
+      owner: a.owner,
+      owner_role: a.owner_role || '',
+      due_date: a.due_date || initialDueDate,
+      initial_due_date: initialDueDate,
+      revised_due_date: revisedDueDate,
+      effective_due_date: effectiveDueDate,
+      status: a.status,
+      source: a.source === 'meeting_decision' ? 'meeting_decision' : 'team_proposal',
+      approved_by: a.approved_by || '',
+      kpi_name: a.kpi_name || '',
+      root_cause_tag: a.root_cause_tag || '',
+      proof_url: a.proof_url || '',
+      proof_name: a.proof_name || '',
+      carry_over_action: a.carry_over_action || '',
+      notes: a.notes || '',
+      is_overdue: isOverdue,
+    });
+  }
+
+  return out;
+}
 
 export async function GET(req: NextRequest) {
   const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
   if (!session.user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!['owner', 'admin', 'brand_manager'].includes(session.user.role)) {
+  if (!ALL_AUTHENTICATED_ROLES.includes(session.user.role as (typeof ALL_AUTHENTICATED_ROLES)[number])) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -25,11 +160,21 @@ export async function GET(req: NextRequest) {
   const yearParam = searchParams.get('year');
   const includeCarryover = searchParams.get('include_carryover') !== '0';
   const selectedYear = yearParam && yearParam !== 'all' && /^\d{4}$/.test(yearParam) ? parseInt(yearParam, 10) : null;
+  const today = getBusinessDateISO();
 
   const where: Record<string, unknown> = {};
   if (['owner', 'admin'].includes(session.user.role)) {
     if (brand_id) where.brand_id = brand_id;
   } else {
+    if (!session.user.brand_id) {
+      return NextResponse.json({
+        today,
+        selected_year: selectedYear,
+        archived_years: [],
+        summary: { total: 0, open: 0, blocked: 0, overdue: 0, done: 0, carryover: 0 },
+        items: [],
+      });
+    }
     where.brand_id = session.user.brand_id;
   }
 
@@ -53,100 +198,57 @@ export async function GET(req: NextRequest) {
     getArchivedYearSet(),
   ]);
 
-  const today = getBusinessDateISO();
-  const items: {
-    id: string;
-    report_id: string;
-    report_type: 'weekly' | 'monthly';
-    report_year: number;
-    is_carryover: boolean;
-    is_archived_year: boolean;
-    brand_id: string;
-    brand_name: string;
-    week_label: string;
-    week_start: string;
-    report_status: string;
-    title: string;
-    owner: string;
-    due_date: string;
-    status: ActionItemStatus;
-    source: ActionItemSource;
-    kpi_name: string;
-    notes: string;
-    is_overdue: boolean;
-  }[] = [];
+  const items: ActionTrackerRow[] = [];
 
   for (const r of weeklyReports) {
     const rYear = extractYearFromDate(r.week_start) || new Date().getFullYear();
     if (selectedYear !== null && rYear > selectedYear) continue;
-    const isCarryover = selectedYear !== null && rYear < selectedYear;
-    const normalized = normalizeActionItems(r.action_items);
-    for (const a of normalized) {
-      if (!a.title.trim()) continue;
-      if (isCarryover && (!includeCarryover || a.status === 'done')) continue;
-      if (statusFilter && a.status !== statusFilter) continue;
-      const isOverdue = a.status !== 'done' && Boolean(a.due_date) && a.due_date < today;
-      items.push({
-        id: a.id,
-        report_id: r.id,
-        report_type: 'weekly',
-        report_year: rYear,
-        is_carryover: isCarryover,
-        is_archived_year: archivedYears.has(rYear),
-        brand_id: r.brand_id,
-        brand_name: r.brand_name,
-        week_label: r.week_label,
-        week_start: r.week_start.toISOString().substring(0, 10),
-        report_status: r.status,
-        title: a.title,
-        owner: a.owner,
-        due_date: a.due_date,
-        status: a.status,
-        source: a.source === 'meeting_decision' ? 'meeting_decision' : 'team_proposal',
-        kpi_name: a.kpi_name || '',
-        notes: a.notes || '',
-        is_overdue: isOverdue,
-      });
-    }
+    items.push(
+      ...buildActionTrackerRows({
+        reportId: r.id,
+        reportType: 'weekly',
+        reportYear: rYear,
+        brandId: r.brand_id,
+        brandName: r.brand_name,
+        periodLabel: r.week_label,
+        periodStart: r.week_start.toISOString().substring(0, 10),
+        reportStatus: r.status,
+        rawActionItems: r.action_items,
+        selectedYear,
+        includeCarryover,
+        statusFilter,
+        archivedYears,
+        today,
+      })
+    );
   }
 
   for (const r of monthlyReports) {
     const rYear = extractYearFromDate(r.month_year) || new Date().getFullYear();
     if (selectedYear !== null && rYear > selectedYear) continue;
-    const isCarryover = selectedYear !== null && rYear < selectedYear;
-    const normalized = normalizeActionItems(r.action_items);
-    for (const a of normalized) {
-      if (!a.title.trim()) continue;
-      if (isCarryover && (!includeCarryover || a.status === 'done')) continue;
-      if (statusFilter && a.status !== statusFilter) continue;
-      const isOverdue = a.status !== 'done' && Boolean(a.due_date) && a.due_date < today;
-      items.push({
-        id: a.id,
-        report_id: r.id,
-        report_type: 'monthly',
-        report_year: rYear,
-        is_carryover: isCarryover,
-        is_archived_year: archivedYears.has(rYear),
-        brand_id: r.brand_id,
-        brand_name: r.brand_name,
-        week_label: r.month_label,
-        week_start: `${r.month_year}-01`,
-        report_status: r.status,
-        title: a.title,
-        owner: a.owner,
-        due_date: a.due_date,
-        status: a.status,
-        source: a.source === 'meeting_decision' ? 'meeting_decision' : 'team_proposal',
-        kpi_name: a.kpi_name || '',
-        notes: a.notes || '',
-        is_overdue: isOverdue,
-      });
-    }
+    items.push(
+      ...buildActionTrackerRows({
+        reportId: r.id,
+        reportType: 'monthly',
+        reportYear: rYear,
+        brandId: r.brand_id,
+        brandName: r.brand_name,
+        periodLabel: r.month_label,
+        periodStart: `${r.month_year}-01`,
+        reportStatus: r.status,
+        rawActionItems: r.action_items,
+        selectedYear,
+        includeCarryover,
+        statusFilter,
+        archivedYears,
+        today,
+      })
+    );
   }
 
-  const rank = (x: (typeof items)[number]) => {
+  const rank = (x: ActionTrackerRow) => {
     if (x.status === 'blocked') return 0;
-    if (x.status === 'open' && x.is_overdue) return 1;
+    if (x.status === 'open' && (x.is_overdue || x.is_carry_over)) return 1;
     if (x.status === 'open') return 2;
     return 3;
   };
@@ -166,7 +268,7 @@ export async function GET(req: NextRequest) {
       blocked: items.filter((i) => i.status === 'blocked').length,
       overdue: items.filter((i) => i.is_overdue).length,
       done: items.filter((i) => i.status === 'done').length,
-      carryover: items.filter((i) => i.is_carryover).length,
+      carryover: items.filter((i) => i.is_carry_over || i.is_carryover).length,
     },
     items,
   });
@@ -175,69 +277,142 @@ export async function GET(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
   if (!session.user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!['owner', 'admin', 'brand_manager'].includes(session.user.role)) {
+  if (!ALL_AUTHENTICATED_ROLES.includes(session.user.role as (typeof ALL_AUTHENTICATED_ROLES)[number])) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
-  const body = await req.json();
+  const body = (await req.json()) as Record<string, unknown>;
   const report_id = String(body.report_id || '');
   const report_type = body.report_type === 'monthly' ? 'monthly' : 'weekly';
   const action_id = String(body.action_id || '');
-  const nextStatus: ActionItemStatus = body.status === 'done' || body.status === 'blocked' ? body.status : 'open';
-  const notes = typeof body.notes === 'string' ? body.notes : undefined;
 
   if (!report_id || !action_id) {
     return NextResponse.json({ error: 'report_id dan action_id wajib' }, { status: 400 });
   }
 
-  if (report_type === 'monthly') {
-    const report = await prisma.monthlyReport.findUnique({ where: { id: report_id } });
-    if (!report) return NextResponse.json({ error: 'Monthly Report tidak ditemukan' }, { status: 404 });
-    if (session.user.role === 'brand_manager' && report.brand_id !== session.user.brand_id) {
-      return NextResponse.json({ error: 'Hanya action brand sendiri yang dapat diubah' }, { status: 403 });
+  if (body.approve !== undefined && !MANAGER_ROLES.includes(session.user.role as (typeof MANAGER_ROLES)[number])) {
+    return NextResponse.json(
+      { error: 'Hanya Owner, Admin, atau Brand Manager yang dapat menyetujui action item.' },
+      { status: 403 }
+    );
+  }
+
+  const isOwnerOrAdmin = ['owner', 'admin'].includes(session.user.role);
+  const report =
+    report_type === 'monthly'
+      ? await prisma.monthlyReport.findUnique({ where: { id: report_id } })
+      : await prisma.weeklyReport.findUnique({ where: { id: report_id } });
+
+  if (!report) {
+    return NextResponse.json(
+      { error: report_type === 'monthly' ? 'Monthly Report tidak ditemukan' : 'Weekly Report tidak ditemukan' },
+      { status: 404 }
+    );
+  }
+
+  if (!isOwnerOrAdmin && (!session.user.brand_id || report.brand_id !== session.user.brand_id)) {
+    return NextResponse.json({ error: 'Hanya action brand sendiri yang dapat diubah' }, { status: 403 });
+  }
+
+  const rYear =
+    report_type === 'monthly'
+      ? extractYearFromDate((report as { month_year: string }).month_year)
+      : extractYearFromDate((report as { week_start: Date }).week_start);
+
+  if (await isYearArchived(rYear)) {
+    return NextResponse.json(
+      {
+        error: `Tahun ${rYear} sudah diarsipkan (Read-Only). Buka kunci arsip di Pengaturan → Sistem jika perlu mengubah.`,
+      },
+      { status: 423 }
+    );
+  }
+
+  const currentItems = normalizeActionItems(report.action_items);
+  const existingItem = currentItems.find((item) => item.id === action_id);
+  if (!existingItem) {
+    return NextResponse.json({ error: 'Action item tidak ditemukan' }, { status: 404 });
+  }
+
+  let nextCarryOverAction: CarryOverDisposition | '' = existingItem.carry_over_action || '';
+  if (body.carry_over_action !== undefined) {
+    const rawCarry = String(body.carry_over_action || '').trim();
+    if (rawCarry === '') {
+      nextCarryOverAction = '';
+    } else if (VALID_CARRY_OVER_ACTIONS.has(rawCarry)) {
+      nextCarryOverAction = rawCarry as CarryOverDisposition;
+    } else {
+      return NextResponse.json({ error: 'Pilihan Langkah Lanjutan tidak valid' }, { status: 400 });
     }
-    const currentItems = normalizeActionItems(report.action_items);
-    let found = false;
-    const updatedItems = currentItems.map((item) => {
-      if (item.id !== action_id) return item;
-      found = true;
-      return { ...item, status: nextStatus, ...(notes !== undefined ? { notes } : {}) };
-    });
-    if (!found) return NextResponse.json({ error: 'Action item tidak ditemukan' }, { status: 404 });
+  }
+
+  const today = getBusinessDateISO();
+  const lockedInitialDue = existingItem.initial_due_date || existingItem.due_date || '';
+  const nextStatus: ActionItemStatus =
+    body.status !== undefined
+      ? body.status === 'done' || body.status === 'blocked'
+        ? body.status
+        : 'open'
+      : existingItem.status;
+
+  const updatedItem: ActionItem = {
+    ...existingItem,
+    due_date: lockedInitialDue,
+    initial_due_date: lockedInitialDue,
+    revised_due_date:
+      body.revised_due_date !== undefined
+        ? String(body.revised_due_date || '').trim()
+        : existingItem.revised_due_date || '',
+    status: nextStatus,
+    proof_url: body.proof_url !== undefined ? String(body.proof_url || '').trim() : existingItem.proof_url || '',
+    proof_name: body.proof_name !== undefined ? String(body.proof_name || '').trim() : existingItem.proof_name || '',
+    carry_over_action: nextCarryOverAction,
+    notes: typeof body.notes === 'string' ? body.notes : existingItem.notes || '',
+    approved_by:
+      body.approve !== undefined
+        ? body.approve
+          ? session.user.full_name
+          : ''
+        : existingItem.approved_by || '',
+  };
+  updatedItem.is_carry_over = isActionItemCarryOver(updatedItem, today);
+
+  const transitionCheck = validateActionItemTransition(updatedItem, today);
+  if (!transitionCheck.valid) {
+    return NextResponse.json({ error: transitionCheck.error }, { status: 400 });
+  }
+
+  const updatedItems = currentItems.map((item) => (item.id === action_id ? updatedItem : item));
+
+  if (report_type === 'monthly') {
     await prisma.monthlyReport.update({
       where: { id: report.id },
       data: { action_items: updatedItems as unknown as Prisma.InputJsonValue },
     });
-    return NextResponse.json({ ok: true });
+  } else {
+    await prisma.weeklyReport.update({
+      where: { id: report.id },
+      data: { action_items: updatedItems as unknown as Prisma.InputJsonValue },
+    });
   }
 
-  const report = await prisma.weeklyReport.findUnique({ where: { id: report_id } });
-  if (!report) return NextResponse.json({ error: 'Weekly Report tidak ditemukan' }, { status: 404 });
-
-  if (session.user.role === 'brand_manager' && report.brand_id !== session.user.brand_id) {
-    return NextResponse.json({ error: 'Hanya action brand sendiri yang dapat diubah' }, { status: 403 });
+  if (updatedItem.carry_over_action === 'eskalasi_h1' && updatedItem.status !== 'done') {
+    const periodLabel =
+      report_type === 'monthly'
+        ? (report as { month_label: string }).month_label
+        : (report as { week_label: string }).week_label;
+    await createInAppNotifications([
+      {
+        brand_id: report.brand_id,
+        target_role: 'owner',
+        type: 'action_eskalasi_h1',
+        title: `Eskalasi H+1 — ${report.brand_name}`,
+        message: `Action "${updatedItem.title}" (PIC: ${updatedItem.owner || '—'}) pada ${periodLabel} dieskalasi H+1 oleh ${session.user.full_name}.`,
+        link: '/action-tracker',
+        meta: { report_id: report.id, report_type, action_id: updatedItem.id },
+      },
+    ]);
   }
 
-  const currentItems = normalizeActionItems(report.action_items);
-  let found = false;
-  const updatedItems = currentItems.map((item) => {
-    if (item.id !== action_id) return item;
-    found = true;
-    return {
-      ...item,
-      status: nextStatus,
-      ...(notes !== undefined ? { notes } : {}),
-    };
-  });
-
-  if (!found) {
-    return NextResponse.json({ error: 'Action item tidak ditemukan' }, { status: 404 });
-  }
-
-  await prisma.weeklyReport.update({
-    where: { id: report.id },
-    data: { action_items: updatedItems as unknown as Prisma.InputJsonValue },
-  });
-
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, item: updatedItem });
 }

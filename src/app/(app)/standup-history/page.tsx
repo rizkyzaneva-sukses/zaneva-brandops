@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { formatDateShort, ROLE_LABELS, ROLE_CLASS } from '@/lib/utils';
+import SearchableSelect from '@/components/ui/SearchableSelect';
 
 interface StandupRecord { id: string; session: string; status: string; standup_date: string; user_name: string; user_role: string; brand_name: string; answers: Record<string, unknown>; daily_log: Record<string, unknown>; }
 interface Brand { id: string; name: string; }
@@ -179,23 +180,44 @@ export default function StandupHistoryPage() {
       {pageTab === 'history' && (<>
         {/* Filters */}
         <div className="card" style={{ marginBottom: 20 }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
             {isManager && (
-              <select className="input" style={{ width: 'auto' }} value={filterBrand} onChange={e => setFilterBrand(e.target.value)}>
-                <option value="">Semua Brand</option>
-                {brands.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
-              </select>
+              <div style={{ minWidth: 180 }}>
+                <SearchableSelect
+                  value={filterBrand}
+                  onChange={(val) => setFilterBrand(val)}
+                  allowClear
+                  placeholder="Semua Brand"
+                  options={[{ value: '', label: 'Semua Brand' }, ...brands.map((b) => ({ value: b.id, label: b.name }))]}
+                />
+              </div>
             )}
-            <select className="input" style={{ width: 'auto' }} value={filterSession} onChange={e => setFilterSession(e.target.value)}>
-              <option value="">Semua Sesi</option>
-              <option value="pagi">Sprint Pagi</option>
-              <option value="sore">Sprint Sore</option>
-            </select>
-            <select className="input" style={{ width: 'auto' }} value={filterStatus} onChange={e => setFilterStatus(e.target.value)}>
-              <option value="">Semua Status</option>
-              <option value="submitted">Submitted</option>
-              <option value="draft">Draft</option>
-            </select>
+            <div style={{ minWidth: 165 }}>
+              <SearchableSelect
+                value={filterSession}
+                onChange={(val) => setFilterSession(val)}
+                allowClear
+                placeholder="Semua Sesi"
+                options={[
+                  { value: '', label: 'Semua Sesi' },
+                  { value: 'pagi', label: 'Sprint Pagi' },
+                  { value: 'sore', label: 'Sprint Sore' },
+                ]}
+              />
+            </div>
+            <div style={{ minWidth: 165 }}>
+              <SearchableSelect
+                value={filterStatus}
+                onChange={(val) => setFilterStatus(val)}
+                allowClear
+                placeholder="Semua Status"
+                options={[
+                  { value: '', label: 'Semua Status' },
+                  { value: 'submitted', label: 'Submitted' },
+                  { value: 'draft', label: 'Draft' },
+                ]}
+              />
+            </div>
             <input className="input" type="date" style={{ width: 'auto' }} placeholder="Dari tanggal" value={filterDateFrom} onChange={e => setFilterDateFrom(e.target.value)} />
             <input className="input" type="date" style={{ width: 'auto' }} placeholder="Sampai tanggal" value={filterDateTo} onChange={e => setFilterDateTo(e.target.value)} />
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13, color: 'var(--text-secondary)' }}>
@@ -430,10 +452,15 @@ export default function StandupHistoryPage() {
           <div className="card" style={{ marginBottom: 20 }}>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
               {isManager && (
-                <select className="input" style={{ width: 'auto' }} value={attBrand} onChange={e => setAttBrand(e.target.value)}>
-                  <option value="">Semua Brand</option>
-                  {brands.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
-                </select>
+                <div style={{ minWidth: 180 }}>
+                  <SearchableSelect
+                    value={attBrand}
+                    onChange={(val) => setAttBrand(val)}
+                    allowClear
+                    placeholder="Semua Brand"
+                    options={[{ value: '', label: 'Semua Brand' }, ...brands.map((b) => ({ value: b.id, label: b.name }))]}
+                  />
+                </div>
               )}
               <input className="input" type="date" style={{ width: 'auto' }} value={attDateFrom} onChange={e => setAttDateFrom(e.target.value)} />
               <span style={{ color: 'var(--text-muted)', fontSize: 13 }}>s/d</span>

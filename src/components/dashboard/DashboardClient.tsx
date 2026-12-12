@@ -4,7 +4,20 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import { SessionUser } from '@/lib/session';
-import { formatDateShort, getCurrentWeek } from '@/lib/utils';
+import {
+  evaluateMetricScore,
+  formatDateShort,
+  formatMetricValue,
+  getCurrentWeek,
+  getProgressColor,
+  isPrimaryGmvKpi,
+  resolveMetricCategory,
+  resolveScoringDirection,
+  resolveUnitType,
+  type MetricCategoryType,
+  type ScoringDirectionType,
+  type UnitTypeValue,
+} from '@/lib/utils';
 
 interface Props {
   user: SessionUser;
@@ -171,8 +184,24 @@ function StatusDot({ label, done }: { label: string; done: boolean }) {
   );
 }
 
+interface DashboardKpiItem {
+  kpi_item_id?: string;
+  kpi_name: string;
+  pct: number;
+  effective_pct?: number;
+  status: string;
+  status_label?: string;
+  actual_value: number | null;
+  target_value: number;
+  unit: string;
+  unitType?: UnitTypeValue | string | null;
+  metricCategory?: MetricCategoryType | string | null;
+  scoringDirection?: ScoringDirectionType | string | null;
+  higher_is_better?: boolean;
+}
+
 function KpiWidget({ brandId, weekLabel }: { brandId: string; weekLabel: string }) {
-  const [kpis, setKpis] = useState<{ kpi_name: string; pct: number; status: string; actual_value: number | null; target_value: number; unit: string; effective_pct?: number }[]>([]);
+  const [kpis, setKpis] = useState<DashboardKpiItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [frozen, setFrozen] = useState(false);
 
@@ -192,42 +221,129 @@ function KpiWidget({ brandId, weekLabel }: { brandId: string; weekLabel: string 
     </div>
   );
 
-  if (kpis.length === 0) return null;
+  const filteredKpis = kpis
+    .filter((k) => {
+      if (k.metricCategory) {
+        return k.metricCategory === 'KPI_UTAMA';
+      }
+      return resolveMetricCategory(k.metricCategory, k.kpi_name) === 'KPI_UTAMA';
+    })
+    .sort((a, b) => {
+      const aScored = a.target_value > 0 ? 0 : 1;
+      const bScored = b.target_value > 0 ? 0 : 1;
+      if (aScored !== bScored) return aScored - bScored;
+      const aGmv = isPrimaryGmvKpi({ kpi_name: a.kpi_name, unit: a.unit, unitType: a.unitType }) ? 0 : 1;
+      const bGmv = isPrimaryGmvKpi({ kpi_name: b.kpi_name, unit: b.unit, unitType: b.unitType }) ? 0 : 1;
+      return aGmv - bGmv;
+    });
 
-  const topKpis = kpis.slice(0, 4);
+  if (filteredKpis.length === 0) return null;
+
+  const topKpis = filteredKpis.slice(0, 4);
 
   return (
     <div className="card" style={{ marginBottom: 20 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
         <div>
-          <h3 style={{ fontSize: 14, fontWeight: 600 }}>Progress KPI — {weekLabel}</h3>
+          <h3 style={{ fontSize: 14, fontWeight: 600 }}>Progress KPI Utama — {weekLabel}</h3>
           {frozen && <div style={{ fontSize: 11, color: 'var(--blue)', marginTop: 2 }}>🔒 Frozen dari Weekly Report</div>}
         </div>
         <Link href="/kpi-monitor" style={{ fontSize: 12, color: 'var(--gold)', textDecoration: 'none' }}>Detail →</Link>
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 14 }}>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
         {topKpis.map(kpi => (
-          <KpiCard key={kpi.kpi_name} kpi={kpi} />
+          <KpiCard key={kpi.kpi_item_id || kpi.kpi_name} kpi={kpi} />
         ))}
       </div>
     </div>
   );
 }
 
-function KpiCard({ kpi }: { kpi: { kpi_name: string; pct: number; status: string; actual_value: number | null; target_value: number; unit: string; effective_pct?: number } }) {
-  const colors: Record<string, string> = { achieved: '#10B981', on_track: '#22C55E', at_risk: '#F59E0B', behind: '#EF4444' };
-  const color = colors[kpi.status] || '#94A3B8';
-  const barPct = kpi.effective_pct ?? kpi.pct;
+function KpiCard({ kpi }: { kpi: DashboardKpiItem }) {
+  const metricCategory = resolveMetricCategory(kpi.metricCategory, kpi.kpi_name);
+  const scoringDirection = resolveScoringDirection(kpi.scoringDirection, kpi.higher_is_better, metricCategory);
+  const unitType = resolveUnitType(kpi.unit, kpi.unitType, kpi.kpi_name);
+  const evalRes = evaluateMetricScore({
+    actual: kpi.actual_value,
+    target: kpi.target_value,
+    metricCategory,
+    scoringDirection,
+  });
+
+  const isLowerBetter = scoringDirection === 'LOWER_IS_BETTER';
+  const isNoTarget = evalRes.kind === 'no_target' || kpi.target_value <= 0;
+  const isNoData = evalRes.kind === 'no_data';
+
+  const scoreVal = evalRes.score ?? kpi.effective_pct ?? kpi.pct;
+  const barColor =
+    isNoTarget || isNoData
+      ? '#94A3B8'
+      : isLowerBetter
+        ? (kpi.actual_value ?? 0) <= kpi.target_value
+          ? '#10B981'
+          : '#EF4444'
+        : getProgressColor(scoreVal);
+  const barWidth =
+    isNoTarget || isNoData
+      ? 0
+      : isLowerBetter
+        ? 100
+        : Math.max(0, Math.min(100, scoreVal));
+
+  const actualFormatted =
+    kpi.actual_value !== null && kpi.actual_value !== undefined
+      ? formatMetricValue(kpi.actual_value, unitType, kpi.kpi_name)
+      : '—';
+  const targetFormatted =
+    kpi.target_value > 0
+      ? formatMetricValue(kpi.target_value, unitType, kpi.kpi_name)
+      : null;
 
   return (
-    <div style={{ padding: 14, background: 'var(--bg-surface)', borderRadius: 10, border: '1px solid var(--border)' }}>
-      <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 8 }}>{kpi.kpi_name}</div>
-      <div className="progress-bar" style={{ marginBottom: 6 }}>
-        <div className="progress-fill" style={{ width: `${Math.min(barPct, 100)}%`, background: color }} />
+    <div className="p-3.5 rounded-xl bg-subtle border border-line flex flex-col justify-between gap-2.5">
+      <div className="flex items-start justify-between gap-2">
+        <span className="text-xs font-semibold text-ink leading-snug">{kpi.kpi_name}</span>
+        {isLowerBetter && (
+          <span className="shrink-0 px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-amberOps-bg text-amberOps border border-amberOps/30">
+            ≤ Target
+          </span>
+        )}
       </div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <span style={{ fontSize: 12, fontWeight: 700, color }}>{kpi.pct}%</span>
-        <span style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'capitalize' }}>{kpi.status.replace('_', ' ')}</span>
+
+      <div>
+        <div className="text-base font-mono font-bold tabular-nums text-ink">
+          {actualFormatted}
+        </div>
+        <div className="text-[11px] font-mono text-muted mt-0.5">
+          {targetFormatted ? `Target: ${targetFormatted}` : 'Target Belum Diisi'}
+        </div>
+      </div>
+
+      <div className="progress-bar">
+        <div className="progress-fill" style={{ width: `${barWidth}%`, background: barColor }} />
+      </div>
+
+      <div className="flex justify-between items-center gap-2 text-xs">
+        {isNoTarget ? (
+          <>
+            <span className="font-medium text-muted">Target Belum Diisi</span>
+            <span className="text-[11px] font-mono text-muted">Netral</span>
+          </>
+        ) : isNoData ? (
+          <>
+            <span className="font-medium text-muted">Belum Ada Data</span>
+            <span className="text-[11px] font-mono text-muted">—</span>
+          </>
+        ) : (
+          <>
+            <span className="font-mono font-bold tabular-nums" style={{ color: barColor }}>
+              {evalRes.pct ?? kpi.pct}%
+            </span>
+            <span className="text-[11px] font-medium" style={{ color: isLowerBetter ? barColor : undefined }}>
+              {evalRes.label}
+            </span>
+          </>
+        )}
       </div>
     </div>
   );

@@ -52,7 +52,12 @@ type TelegramSendResult = {
 type TelegramSendOne = { ok: boolean; error?: string };
 
 // Send a message to a specific Telegram chat/topic
-async function sendTelegramMessage(botToken: string, chatId: string, text: string, topicId?: string | null): Promise<TelegramSendOne> {
+export async function sendTelegramMessage(
+    botToken: string,
+    chatId: string,
+    text: string,
+    topicId?: string | null
+): Promise<TelegramSendOne> {
     try {
         const url = `https://api.telegram.org/bot${botToken}/sendMessage`;
         const body: Record<string, unknown> = {
@@ -60,8 +65,9 @@ async function sendTelegramMessage(botToken: string, chatId: string, text: strin
             text,
             parse_mode: 'HTML',
         };
-        if (topicId) {
-            body.message_thread_id = parseInt(topicId);
+        if (topicId && String(topicId).trim()) {
+            const threadId = parseInt(String(topicId).trim(), 10);
+            if (!isNaN(threadId)) body.message_thread_id = threadId;
         }
 
         const res = await fetch(url, {
@@ -71,7 +77,7 @@ async function sendTelegramMessage(botToken: string, chatId: string, text: strin
         });
 
         if (!res.ok) {
-            const err = await res.json() as { description?: string };
+            const err = await res.json().catch(() => ({})) as { description?: string };
             const errorMsg = err?.description || `HTTP ${res.status}`;
             console.error('[Telegram] Send failed:', errorMsg);
             return { ok: false, error: errorMsg };
@@ -82,6 +88,86 @@ async function sendTelegramMessage(botToken: string, chatId: string, text: strin
         console.error('[Telegram] Error:', errorMsg);
         return { ok: false, error: errorMsg };
     }
+}
+
+// Send a PDF/document attachment to a Telegram chat/topic via multipart FormData
+export async function sendTelegramDocument(
+    botToken: string,
+    chatId: string,
+    pdfBytes: Uint8Array,
+    filename: string,
+    caption: string,
+    topicId?: string | null
+): Promise<TelegramSendOne> {
+    try {
+        const url = `https://api.telegram.org/bot${botToken}/sendDocument`;
+        const form = new FormData();
+        form.append('chat_id', chatId);
+        if (topicId && String(topicId).trim()) {
+            const threadId = parseInt(String(topicId).trim(), 10);
+            if (!isNaN(threadId)) form.append('message_thread_id', String(threadId));
+        }
+        if (caption.trim()) {
+            form.append('caption', caption.slice(0, 1020));
+            form.append('parse_mode', 'HTML');
+        }
+        const safeCopy = new Uint8Array(pdfBytes.byteLength);
+        safeCopy.set(pdfBytes);
+        const blob = new Blob([safeCopy.buffer], { type: 'application/pdf' });
+        form.append('document', blob, filename);
+
+        const res = await fetch(url, { method: 'POST', body: form });
+        if (!res.ok) {
+            const err = await res.json().catch(() => ({})) as { description?: string };
+            const errorMsg = err?.description || `HTTP ${res.status}`;
+            console.error('[Telegram] sendDocument failed:', errorMsg);
+            return { ok: false, error: errorMsg };
+        }
+        return { ok: true };
+    } catch (error) {
+        const errorMsg = error instanceof Error ? error.message : String(error);
+        console.error('[Telegram] sendDocument error:', errorMsg);
+        return { ok: false, error: errorMsg };
+    }
+}
+
+export async function resolvePrimaryBotToken(): Promise<string | null> {
+    const active = await prisma.telegramConfig.findFirst({
+        where: { is_active: true },
+        orderBy: { created_at: 'asc' },
+    });
+    if (active?.bot_token) return active.bot_token;
+    const anyCfg = await prisma.telegramConfig.findFirst({ orderBy: { created_at: 'asc' } });
+    return anyCfg?.bot_token || null;
+}
+
+export async function sendPdfToRecipients(
+    pdfBytes: Uint8Array,
+    filename: string,
+    caption: string,
+    recipients: { botToken: string; chatId: string; topicId?: string | null }[]
+): Promise<{ sent: number; failed: number; errors: string[] }> {
+    let sent = 0;
+    let failed = 0;
+    const errors: string[] = [];
+    const seen = new Set<string>();
+
+    for (const r of recipients) {
+        const cid = String(r.chatId || '').trim();
+        const tid = r.topicId ? String(r.topicId).trim() : '';
+        if (!r.botToken || !cid) continue;
+        const key = `${r.botToken}:${cid}:${tid}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+
+        const res = await sendTelegramDocument(r.botToken, cid, pdfBytes, filename, caption, tid || null);
+        if (res.ok) sent++;
+        else {
+            failed++;
+            if (res.error) errors.push(`${cid}: ${res.error}`);
+        }
+    }
+    return { sent, failed, errors };
 }
 
 // Get all active Telegram destinations

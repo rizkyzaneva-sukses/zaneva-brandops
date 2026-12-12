@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import type { StandupField, StandupSection } from '@/lib/standupConfig';
+import SearchableSelect from '@/components/ui/SearchableSelect';
 
 const ROLE_OPTIONS = [
   { value: 'brand_manager', label: 'Brand Manager' },
@@ -161,11 +162,13 @@ export default function StandupQuestionsEditor({ onToast }: { onToast: (msg: str
         </div>
 
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
-          <select className="input" style={{ width: 'auto', minWidth: 200 }} value={role} onChange={(e) => setRole(e.target.value)}>
-            {ROLE_OPTIONS.map((r) => (
-              <option key={r.value} value={r.value}>{r.label}</option>
-            ))}
-          </select>
+          <div style={{ minWidth: 210 }}>
+            <SearchableSelect
+              value={role}
+              onChange={(val) => setRole(val || 'brand_manager')}
+              options={ROLE_OPTIONS}
+            />
+          </div>
 
           <div style={{ display: 'flex', gap: 4, background: 'var(--bg-surface)', padding: 3, borderRadius: 8, border: '1px solid var(--border)' }}>
             {(['pagi', 'sore'] as const).map((s) => (
@@ -230,14 +233,14 @@ export default function StandupQuestionsEditor({ onToast }: { onToast: (msg: str
                     onChange={(e) => updateField(sIdx, fIdx, { hint: e.target.value })}
                     placeholder="Hint opsional"
                   />
-                  <select
-                    className="input"
+                  <SearchableSelect
                     value={field.type}
-                    onChange={(e) => updateField(sIdx, fIdx, { type: e.target.value as 'text' | 'textarea' })}
-                  >
-                    <option value="textarea">Paragraf</option>
-                    <option value="text">1 Baris</option>
-                  </select>
+                    onChange={(val) => updateField(sIdx, fIdx, { type: (val as 'text' | 'textarea') || 'textarea' })}
+                    options={[
+                      { value: 'textarea', label: 'Paragraf' },
+                      { value: 'text', label: '1 Baris' },
+                    ]}
+                  />
                   <button type="button" className="btn btn-ghost btn-sm" style={{ color: '#EF4444' }} onClick={() => removeField(sIdx, fIdx)}>✕</button>
                 </div>
               ))}

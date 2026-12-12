@@ -4,6 +4,50 @@ import { cookies } from 'next/headers';
 import { prisma } from '@/lib/prisma';
 import { sessionOptions, SessionData } from '@/lib/session';
 import { resolveUnitType, validateDailyInputValue } from '@/lib/utils';
+import { extractYearFromDate, isYearArchived } from '@/lib/yearArchive';
+
+async function validateSoreDailyLog(dailyLog: unknown): Promise<string | null> {
+  if (!dailyLog || typeof dailyLog !== 'object' || Array.isArray(dailyLog)) {
+    return null;
+  }
+
+  const activeKpis = await prisma.kpiItem.findMany({
+    where: { is_active: true },
+    select: { id: true, name: true, unit: true, unitType: true, auto_source: true },
+  });
+
+  const kpiBySource = new Map<string, { name: string; unit: string; unitType: string }>();
+  for (const k of activeKpis) {
+    if (k.auto_source) kpiBySource.set(k.auto_source, k);
+    kpiBySource.set(`custom_${k.id}`, k);
+  }
+
+  for (const [key, val] of Object.entries(dailyLog as Record<string, unknown>)) {
+    if (
+      key.endsWith('_catatan') ||
+      key.endsWith('_status') ||
+      key.startsWith('status_') ||
+      key === 'status'
+    ) {
+      continue;
+    }
+    if (val === '' || val === null || val === undefined || typeof val === 'boolean' || typeof val === 'object') {
+      continue;
+    }
+    const kpi = kpiBySource.get(key);
+    if (!kpi) continue;
+    const v = validateDailyInputValue(
+      String(val),
+      resolveUnitType(kpi.unit, kpi.unitType, kpi.name),
+      kpi.name
+    );
+    if (!v.valid && v.severity === 'error') {
+      return v.message || 'Nilai input sprint tidak valid';
+    }
+  }
+
+  return null;
+}
 
 export async function GET(req: NextRequest) {
   const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
@@ -53,6 +97,30 @@ export async function POST(req: NextRequest) {
 
   const data = await req.json();
 
+  if (data.session !== 'pagi' && data.session !== 'sore') {
+    return NextResponse.json({ error: 'session harus pagi atau sore' }, { status: 400 });
+  }
+
+  const dateStr = String(data.standup_date || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    return NextResponse.json({ error: 'Format standup_date harus YYYY-MM-DD' }, { status: 400 });
+  }
+
+  const standupDate = new Date(`${dateStr}T00:00:00.000Z`);
+  if (isNaN(standupDate.getTime()) || standupDate.toISOString().slice(0, 10) !== dateStr) {
+    return NextResponse.json({ error: 'Tanggal standup_date tidak valid' }, { status: 400 });
+  }
+
+  const standupYear = extractYearFromDate(dateStr);
+  if (await isYearArchived(standupYear)) {
+    return NextResponse.json(
+      {
+        error: `Tahun ${standupYear} sudah diarsipkan (Read-Only). Buka kunci arsip di Pengaturan → Sistem jika perlu mengubah sprint.`,
+      },
+      { status: 423 }
+    );
+  }
+
   // Resolve brand_id: for owner/admin without brand_id, find or create a "Holding" brand
   let effectiveBrandId = session.user.brand_id || data.brand_id;
   let effectiveBrandName = session.user.brand_name || data.brand_name || 'Holding';
@@ -69,66 +137,15 @@ export async function POST(req: NextRequest) {
     effectiveBrandName = holdingBrand.name;
   }
 
-  // Normalize standup_date to UTC midnight to avoid timezone mismatches
-  const standupDate = new Date(data.standup_date + 'T00:00:00.000Z');
+  const nextStatus = data.status === 'submitted' ? 'submitted' : 'draft';
 
-  // Validate sore daily_log numeric inputs against KPI UnitType
-  if (
-    data.session === 'sore' &&
-    data.daily_log &&
-    typeof data.daily_log === 'object' &&
-    !Array.isArray(data.daily_log)
-  ) {
-    const activeKpis = await prisma.kpiItem.findMany({
-      where: { is_active: true },
-      select: { id: true, name: true, unit: true, unitType: true, auto_source: true },
-    });
-
-    const kpiBySource = new Map<string, { name: string; unit: string; unitType: string }>();
-    for (const k of activeKpis) {
-      if (k.auto_source) kpiBySource.set(k.auto_source, k);
-      kpiBySource.set(`custom_${k.id}`, k);
-    }
-
-    for (const [key, val] of Object.entries(data.daily_log as Record<string, unknown>)) {
-      if (
-        key.endsWith('_catatan') ||
-        key.endsWith('_status') ||
-        key.startsWith('status_') ||
-        key === 'status'
-      ) {
-        continue;
-      }
-      if (val === '' || val === null || val === undefined || typeof val === 'boolean' || typeof val === 'object') {
-        continue;
-      }
-      const kpi = kpiBySource.get(key);
-      if (!kpi) continue;
-      const v = validateDailyInputValue(
-        String(val),
-        resolveUnitType(kpi.unit, kpi.unitType, kpi.name),
-        kpi.name
-      );
-      if (!v.valid && v.severity === 'error') {
-        return NextResponse.json({ error: v.message }, { status: 400 });
-      }
+  // Run blocking numeric validation strictly when submitting (allow saving unfinished draft cleanly)
+  if (data.session === 'sore' && nextStatus === 'submitted') {
+    const validationError = await validateSoreDailyLog(data.daily_log);
+    if (validationError) {
+      return NextResponse.json({ error: validationError }, { status: 400 });
     }
   }
-
-  // Check if there's an existing submitted standup - only BM and Owner can edit submitted standups
-  const existingStandup = await prisma.standup.findUnique({
-    where: {
-      brand_id_user_id_session_standup_date: {
-        brand_id: effectiveBrandId,
-        user_id: session.user.id,
-        session: data.session,
-        standup_date: standupDate,
-      },
-    },
-  });
-
-  // Any user can edit their own submitted standup (sprint milik sendiri)
-  // Only owner/brand_manager can edit others' sprints (via PUT endpoint)
 
   try {
     const standup = await prisma.standup.upsert({
@@ -143,7 +160,7 @@ export async function POST(req: NextRequest) {
       update: {
         answers: data.answers || {},
         daily_log: data.daily_log || {},
-        status: data.status || 'draft',
+        status: nextStatus,
       },
       create: {
         brand_id: effectiveBrandId,
@@ -155,7 +172,7 @@ export async function POST(req: NextRequest) {
         standup_date: standupDate,
         answers: data.answers || {},
         daily_log: data.daily_log || {},
-        status: data.status || 'draft',
+        status: nextStatus,
       },
     });
 
@@ -194,12 +211,32 @@ export async function PUT(req: NextRequest) {
     return NextResponse.json({ error: 'Brand Manager hanya dapat mengedit sprint dalam brand sendiri' }, { status: 403 });
   }
 
+  const existingYear = extractYearFromDate(existing.standup_date);
+  if (await isYearArchived(existingYear)) {
+    return NextResponse.json(
+      {
+        error: `Tahun ${existingYear} sudah diarsipkan (Read-Only). Buka kunci arsip di Pengaturan → Sistem jika perlu mengubah sprint.`,
+      },
+      { status: 423 }
+    );
+  }
+
+  if (existing.session === 'sore' && daily_log !== undefined) {
+    const validationError = await validateSoreDailyLog(daily_log);
+    if (validationError) {
+      return NextResponse.json({ error: validationError }, { status: 400 });
+    }
+  }
+
+  const sanitizedStatus =
+    newStatus === 'draft' || newStatus === 'submitted' ? newStatus : undefined;
+
   const updated = await prisma.standup.update({
     where: { id: standup_id },
     data: {
       ...(answers !== undefined && { answers }),
       ...(daily_log !== undefined && { daily_log }),
-      ...(newStatus !== undefined && { status: newStatus }),
+      ...(sanitizedStatus !== undefined && { status: sanitizedStatus }),
     },
   });
 

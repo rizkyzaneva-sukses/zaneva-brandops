@@ -7,13 +7,19 @@ import { sessionOptions, SessionData } from '@/lib/session';
 import {
   evaluateMetricScore,
   formatMetricValue,
+  getBusinessDateISO,
+  getEffectiveDueDate,
   hasNumericValue,
+  isActionItemCarryOver,
+  isPrimaryGmvKpi,
   normalizeActionItems,
+  normalizeRootCauseItems,
   parseNarrativePoints,
   parseNum,
   resolveMetricCategory,
   resolveScoringDirection,
   resolveUnitType,
+  type ActionItem,
 } from '@/lib/utils';
 import type { MonthlyDeckReport, WeeklyDeckReport } from '@/lib/exportPptx';
 
@@ -72,6 +78,12 @@ type MonthlyScorecardRowInput = MonthlyDeckReport['scorecard'][number] & {
 };
 
 const SCORECARD_ROWS_PER_SLIDE = 11;
+const ACTION_ROWS_PER_SLIDE = 10;
+
+type WeeklyDeckReportInput = WeeklyDeckReport & {
+  root_cause_items?: unknown;
+  division_contributions?: unknown;
+};
 
 function chunkArray<T>(items: T[], size: number): T[][] {
   if (items.length === 0) return [[]];
@@ -216,7 +228,126 @@ function drawPanel(slide: any, x: number, y: number, w: number, h: number, title
   });
 }
 
-function buildWeeklyDeck(report: WeeklyDeckReport, kpiMeta: KpiMetaLookup) {
+function addActionItemsSlides(
+  pptx: PptxGenJS,
+  opts: {
+    actions: ActionItem[];
+    kicker: string;
+    titleBase: string;
+    brand: string;
+    period: string;
+    emptyMessage: string;
+    startPageNum: number;
+    totalPages: number;
+  }
+) {
+  const actionChunks = chunkArray(opts.actions, ACTION_ROWS_PER_SLIDE);
+  const todayIso = getBusinessDateISO();
+
+  actionChunks.forEach((chunk, chunkIdx) => {
+    const slide = pptx.addSlide();
+    addSlideHeader(slide, {
+      kicker: opts.kicker,
+      title:
+        actionChunks.length > 1
+          ? `${opts.titleBase} (${chunkIdx + 1}/${actionChunks.length})`
+          : opts.titleBase,
+      brand: opts.brand,
+      period: opts.period,
+      pageNum: opts.startPageNum + chunkIdx,
+      totalPages: opts.totalPages,
+    });
+
+    if (chunk.length === 0) {
+      slide.addShape('roundRect', {
+        x: 0.6,
+        y: 1.5,
+        w: 12.13,
+        h: 2.2,
+        fill: { color: C.card },
+        line: { color: C.border, pt: 1 },
+        rectRadius: 0.1,
+      });
+      slide.addText(opts.emptyMessage, {
+        x: 1,
+        y: 2.3,
+        w: 11.3,
+        h: 0.5,
+        fontFace: 'Calibri',
+        fontSize: 14,
+        color: C.muted,
+        align: 'center',
+      });
+      return;
+    }
+
+    const actRows: any[] = [
+      [
+        { text: '#', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
+        { text: 'Action Item', options: { bold: true, color: C.gold, fill: { color: C.subtle } } },
+        { text: 'Sumber', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
+        { text: 'PIC', options: { bold: true, color: C.gold, fill: { color: C.subtle } } },
+        { text: 'Deadline', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
+        { text: 'Status', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
+      ],
+    ];
+
+    chunk.forEach((a, i) => {
+      const globalIdx = chunkIdx * ACTION_ROWS_PER_SLIDE + i + 1;
+      const rowBg = i % 2 === 0 ? C.card : C.bg;
+      const stColor = a.status === 'done' ? C.green : a.status === 'blocked' ? C.red : C.amber;
+      const isMeeting = a.source === 'meeting_decision';
+      const isCarryOver = Boolean(a.is_carry_over || isActionItemCarryOver(a, todayIso));
+      const hasProof = Boolean(String(a.proof_url || '').trim());
+
+      const metaTags: string[] = [];
+      if (a.root_cause_tag) metaTags.push(`#${a.root_cause_tag}`);
+      if (isCarryOver) {
+        metaTags.push(
+          `Carry-Over${a.carry_over_action ? `: ${a.carry_over_action.replace('_', ' ').toUpperCase()}` : ''}`
+        );
+      }
+      if (hasProof) metaTags.push('Bukti ✓');
+
+      const titleDisplay = `${a.title || '—'}${metaTags.length > 0 ? `\n[${metaTags.join('] [')}]` : ''}`;
+      const effectiveDue = getEffectiveDueDate(a);
+      const dueDisplay =
+        a.revised_due_date && a.initial_due_date && a.revised_due_date !== a.initial_due_date
+          ? `${a.revised_due_date}\n(Awal: ${a.initial_due_date})`
+          : effectiveDue || '—';
+
+      const statusParts = [a.status.toUpperCase()];
+      if (isCarryOver) statusParts.push('Carry-Over');
+      if (hasProof) statusParts.push('Bukti ✓');
+
+      actRows.push([
+        { text: String(globalIdx), options: { color: C.muted, fill: { color: rowBg }, align: 'center' } },
+        { text: titleDisplay, options: { color: C.ink, bold: true, fill: { color: rowBg } } },
+        {
+          text: isMeeting ? 'Keputusan Meeting' : 'Usulan Tim',
+          options: { color: isMeeting ? C.gold : C.blue, bold: true, fill: { color: rowBg }, align: 'center' },
+        },
+        { text: a.owner || '—', options: { color: C.ink, bold: true, fill: { color: rowBg } } },
+        { text: dueDisplay, options: { color: isCarryOver ? C.amber : C.muted, fill: { color: rowBg }, align: 'center' } },
+        { text: statusParts.join('\n'), options: { color: stColor, bold: true, fill: { color: rowBg }, align: 'center' } },
+      ]);
+    });
+
+    slide.addTable(actRows, {
+      x: 0.6,
+      y: 1.32,
+      w: 12.13,
+      fontFace: 'Calibri',
+      fontSize: 10,
+      border: { pt: 0.5, color: C.border },
+      colW: [0.55, 5.08, 1.8, 1.65, 1.6, 1.45],
+      margin: [0.06, 0.08, 0.06, 0.08],
+      valign: 'middle',
+    });
+  });
+}
+
+function buildWeeklyDeck(report: WeeklyDeckReportInput, kpiMeta: KpiMetaLookup) {
   const pptx = new PptxGenJS();
   pptx.layout = 'LAYOUT_WIDE';
   pptx.author = 'ZANEVA BrandOps';
@@ -271,19 +402,17 @@ function buildWeeklyDeck(report: WeeklyDeckReport, kpiMeta: KpiMetaLookup) {
     (k) => k.evalRes.status === 'behind' || k.evalRes.status === 'at_risk'
   ).length;
   const gmvKpi =
-    kpis.find(
-      (k) =>
-        k.metricCategory === 'KPI_UTAMA' &&
-        (k.category === 'auto_sum' || /^total\s*gmv/i.test(k.kpi_name))
-    ) ||
+    kpis.find((k) => k.metricCategory === 'KPI_UTAMA' && isPrimaryGmvKpi(k) && /^total\s*gmv/i.test(k.kpi_name)) ||
+    kpis.find((k) => k.metricCategory === 'KPI_UTAMA' && isPrimaryGmvKpi(k)) ||
     kpis.find((k) => k.metricCategory === 'KPI_UTAMA' && k.unitType === 'CURRENCY') ||
     kpis.find((k) => k.metricCategory === 'KPI_UTAMA') ||
     kpis[0];
   const actions = normalizeActionItems(report.action_items);
   const openActions = actions.filter((a) => a.status !== 'done').length;
+  const actionChunks = chunkArray(actions, ACTION_ROWS_PER_SLIDE);
 
   const kpiChunks = chunkArray(kpis, SCORECARD_ROWS_PER_SLIDE);
-  const totalPages = 1 + kpiChunks.length + 3;
+  const totalPages = 1 + kpiChunks.length + 2 + actionChunks.length;
 
   // Slide 1
   const s1 = pptx.addSlide();
@@ -438,44 +567,38 @@ function buildWeeklyDeck(report: WeeklyDeckReport, kpiMeta: KpiMetaLookup) {
   drawPanel(s3, 6.83, 1.32, 5.9, 5.4, 'Lowlights — Kendala & Gap', report.lowlights || '', C.amber);
 
   // Slide 4
+  const rootCauseItems = normalizeRootCauseItems(report.root_cause_items);
+  const rootCauseDisplay = (() => {
+    if (rootCauseItems.length === 0) return report.root_cause || '';
+    const taggedLines = rootCauseItems.map(
+      (it) =>
+        `[#${it.tag}]${it.kpi_name ? ` (${it.kpi_name})` : ''} ${it.text}${it.author_name ? ` — ${it.author_name}` : ''}`
+    );
+    const rawLines = parseNarrativePoints(report.root_cause || '').items;
+    const itemTexts = new Set(rootCauseItems.map((it) => it.text.toLowerCase()));
+    const extraLines = rawLines.filter(
+      (line) => !itemTexts.has(line.toLowerCase()) && !/^\[?#(analisis|dugaan)\]/i.test(line)
+    );
+    return [...taggedLines, ...extraLines].join('\n');
+  })();
+
   const s4 = pptx.addSlide();
   addSlideHeader(s4, { kicker: 'Analisa & Keputusan', title: 'Root Cause, Action Plan & Eskalasi Owner', brand: report.brand_name, period: report.week_label, pageNum: 3 + slideOffset, totalPages });
-  drawPanel(s4, 0.6, 1.32, 5.9, 5.4, 'Root Cause — Akar Masalah', report.root_cause || '', C.red);
+  drawPanel(s4, 0.6, 1.32, 5.9, 5.4, 'Root Cause — Akar Masalah (#Analisis / #Dugaan)', rootCauseDisplay, C.red);
   drawPanel(s4, 6.83, 1.32, 5.9, 2.55, 'Action Plan (Narasi)', report.action_plan || '', C.gold);
   drawPanel(s4, 6.83, 4.17, 5.9, 2.55, 'Eskalasi ke Owner', report.eskalasi || 'Tidak ada eskalasi khusus minggu ini.', C.blue);
 
-  // Slide 5
-  const s5 = pptx.addSlide();
-  addSlideHeader(s5, { kicker: 'Komitmen Eksekusi', title: 'Action Items Minggu Depan', brand: report.brand_name, period: report.week_label, pageNum: 4 + slideOffset, totalPages });
-  if (actions.length === 0) {
-    s5.addShape('roundRect', { x: 0.6, y: 1.5, w: 12.13, h: 2.2, fill: { color: C.card }, line: { color: C.border, pt: 1 }, rectRadius: 0.1 });
-    s5.addText('Belum ada Action Item yang dicatat pada Weekly Report ini.', { x: 1, y: 2.3, w: 11.3, h: 0.5, fontFace: 'Calibri', fontSize: 14, color: C.muted, align: 'center' });
-  } else {
-    const actRows: any[] = [
-      [
-        { text: '#', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
-        { text: 'Action Item', options: { bold: true, color: C.gold, fill: { color: C.subtle } } },
-        { text: 'Sumber', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
-        { text: 'PIC', options: { bold: true, color: C.gold, fill: { color: C.subtle } } },
-        { text: 'Deadline', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
-        { text: 'Status', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
-      ],
-    ];
-    actions.slice(0, 10).forEach((a, i) => {
-      const rowBg = i % 2 === 0 ? C.card : C.bg;
-      const stColor = a.status === 'done' ? C.green : a.status === 'blocked' ? C.red : C.amber;
-      const isMeeting = a.source === 'meeting_decision';
-      actRows.push([
-        { text: String(i + 1), options: { color: C.muted, fill: { color: rowBg }, align: 'center' } },
-        { text: a.title || '—', options: { color: C.ink, bold: true, fill: { color: rowBg } } },
-        { text: isMeeting ? 'Keputusan Meeting' : 'Usulan Tim', options: { color: isMeeting ? C.gold : C.blue, bold: true, fill: { color: rowBg }, align: 'center' } },
-        { text: a.owner || '—', options: { color: C.ink, bold: true, fill: { color: rowBg } } },
-        { text: a.due_date || '—', options: { color: C.muted, fill: { color: rowBg }, align: 'center' } },
-        { text: a.status.toUpperCase(), options: { color: stColor, bold: true, fill: { color: rowBg }, align: 'center' } },
-      ]);
-    });
-    s5.addTable(actRows, { x: 0.6, y: 1.32, w: 12.13, fontFace: 'Calibri', fontSize: 10.5, border: { pt: 0.5, color: C.border }, colW: [0.55, 5.18, 1.85, 1.75, 1.5, 1.3], margin: [0.08, 0.09, 0.08, 0.09], valign: 'middle' });
-  }
+  // Slide 5+ (Paginated Action Items)
+  addActionItemsSlides(pptx, {
+    actions,
+    kicker: 'Komitmen Eksekusi',
+    titleBase: 'Action Items Minggu Depan',
+    brand: report.brand_name,
+    period: report.week_label,
+    emptyMessage: 'Belum ada Action Item yang dicatat pada Weekly Report ini.',
+    startPageNum: 4 + slideOffset,
+    totalPages,
+  });
 
   return pptx;
 }
@@ -539,14 +662,16 @@ function buildMonthlyDeck(report: MonthlyDeckReport, kpiMeta: KpiMetaLookup) {
     (e) => e.evalRes.status === 'behind' || e.evalRes.status === 'at_risk'
   ).length;
   const gmvRow =
-    scorecard.find((e) => e.metricCategory === 'KPI_UTAMA' && /^total\s*gmv/i.test(e.kpi_name)) ||
+    scorecard.find((e) => e.metricCategory === 'KPI_UTAMA' && isPrimaryGmvKpi(e) && /^total\s*gmv/i.test(e.kpi_name)) ||
+    scorecard.find((e) => e.metricCategory === 'KPI_UTAMA' && isPrimaryGmvKpi(e)) ||
     scorecard.find((e) => e.metricCategory === 'KPI_UTAMA' && e.unitType === 'CURRENCY') ||
     scorecard.find((e) => e.metricCategory === 'KPI_UTAMA') ||
     scorecard[0];
   const monthlyActions = normalizeActionItems(report.action_items);
+  const monthlyActionChunks = chunkArray(monthlyActions, ACTION_ROWS_PER_SLIDE);
 
   const scorecardChunks = chunkArray(scorecard, SCORECARD_ROWS_PER_SLIDE);
-  const totalPages = 1 + scorecardChunks.length + 3;
+  const totalPages = 1 + scorecardChunks.length + 2 + monthlyActionChunks.length;
 
   // Slide 1
   const s1 = pptx.addSlide();
@@ -714,38 +839,17 @@ function buildMonthlyDeck(report: MonthlyDeckReport, kpiMeta: KpiMetaLookup) {
   drawPanel(s4, 0.6, 1.32, 5.9, 5.4, 'Insight Kompetitor', report.insight_kompetitor || '', C.blue);
   drawPanel(s4, 6.83, 1.32, 5.9, 5.4, 'Rencana Strategis Bulan Depan', report.rencana_strategis || '', C.gold);
 
-  // Slide 5: Monthly Action Items (Usulan Tim & Keputusan Meeting)
-  const s5 = pptx.addSlide();
-  addSlideHeader(s5, { kicker: 'Komitmen Bulanan', title: 'Action Plan — Usulan Tim & Keputusan Meeting', brand: report.brand_name, period: report.month_label, pageNum: 4 + slideOffset, totalPages });
-  if (monthlyActions.length === 0) {
-    s5.addShape('roundRect', { x: 0.6, y: 1.5, w: 12.13, h: 2.2, fill: { color: C.card }, line: { color: C.border, pt: 1 }, rectRadius: 0.1 });
-    s5.addText('Belum ada Action Item bulanan yang dicatat pada Monthly Report ini.', { x: 1, y: 2.3, w: 11.3, h: 0.5, fontFace: 'Calibri', fontSize: 14, color: C.muted, align: 'center' });
-  } else {
-    const actRows: any[] = [
-      [
-        { text: '#', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
-        { text: 'Action Item', options: { bold: true, color: C.gold, fill: { color: C.subtle } } },
-        { text: 'Sumber', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
-        { text: 'PIC', options: { bold: true, color: C.gold, fill: { color: C.subtle } } },
-        { text: 'Deadline', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
-        { text: 'Status', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
-      ],
-    ];
-    monthlyActions.slice(0, 10).forEach((a, i) => {
-      const rowBg = i % 2 === 0 ? C.card : C.bg;
-      const stColor = a.status === 'done' ? C.green : a.status === 'blocked' ? C.red : C.amber;
-      const isMeeting = a.source === 'meeting_decision';
-      actRows.push([
-        { text: String(i + 1), options: { color: C.muted, fill: { color: rowBg }, align: 'center' } },
-        { text: a.title || '—', options: { color: C.ink, bold: true, fill: { color: rowBg } } },
-        { text: isMeeting ? 'Keputusan Meeting' : 'Usulan Tim', options: { color: isMeeting ? C.gold : C.blue, bold: true, fill: { color: rowBg }, align: 'center' } },
-        { text: a.owner || '—', options: { color: C.ink, bold: true, fill: { color: rowBg } } },
-        { text: a.due_date || '—', options: { color: C.muted, fill: { color: rowBg }, align: 'center' } },
-        { text: a.status.toUpperCase(), options: { color: stColor, bold: true, fill: { color: rowBg }, align: 'center' } },
-      ]);
-    });
-    s5.addTable(actRows, { x: 0.6, y: 1.32, w: 12.13, fontFace: 'Calibri', fontSize: 10.5, border: { pt: 0.5, color: C.border }, colW: [0.55, 5.18, 1.85, 1.75, 1.5, 1.3], margin: [0.08, 0.09, 0.08, 0.09], valign: 'middle' });
-  }
+  // Slide 5+: Monthly Action Items (Paginated)
+  addActionItemsSlides(pptx, {
+    actions: monthlyActions,
+    kicker: 'Komitmen Bulanan',
+    titleBase: 'Action Plan — Usulan Tim & Keputusan Meeting',
+    brand: report.brand_name,
+    period: report.month_label,
+    emptyMessage: 'Belum ada Action Item bulanan yang dicatat pada Monthly Report ini.',
+    startPageNum: 4 + slideOffset,
+    totalPages,
+  });
 
   return pptx;
 }
@@ -763,6 +867,13 @@ export async function POST(req: NextRequest) {
 
   if (!report || (mode !== 'weekly' && mode !== 'monthly')) {
     return NextResponse.json({ error: 'Payload tidak valid' }, { status: 400 });
+  }
+
+  if (session.user.role === 'brand_manager' && report.brand_id !== session.user.brand_id) {
+    return NextResponse.json(
+      { error: 'Forbidden — hanya dapat mengekspor laporan brand sendiri' },
+      { status: 403 }
+    );
   }
 
   const dbKpis = await prisma.kpiItem

@@ -13,12 +13,18 @@ import {
   Printer,
   X,
 } from 'lucide-react';
+import SearchableSelect, { type SearchableOption } from '@/components/ui/SearchableSelect';
 import {
+  CARRY_OVER_DISPOSITION_OPTIONS,
+  ROLE_LABELS,
   evaluateMetricScore,
   formatMetricValue,
+  getEffectiveDueDate,
   getProgressColor,
   hasNumericValue,
+  isPrimaryGmvKpi,
   normalizeActionItems,
+  normalizeRootCauseItems,
   parseNarrativePoints,
   parseNum,
   resolveMetricCategory,
@@ -69,6 +75,26 @@ interface SlideDef {
   kicker: string;
   title: string;
   render: () => React.ReactNode;
+}
+
+const ACTION_SOURCE_OPTIONS: SearchableOption[] = [
+  { value: 'meeting_decision', label: 'Keputusan Meeting' },
+  { value: 'team_proposal', label: 'Usulan Tim' },
+];
+
+const ACTION_STATUS_OPTIONS: SearchableOption[] = [
+  { value: 'open', label: 'OPEN' },
+  { value: 'done', label: 'DONE' },
+  { value: 'blocked', label: 'BLOCKED' },
+];
+
+function getSafeProofUrl(raw?: string): string {
+  const url = String(raw || '').trim();
+  if (!url) return '';
+  if (url.startsWith('/') || url.startsWith('https://') || url.startsWith('http://')) {
+    return url;
+  }
+  return '';
 }
 
 export default function ReportDeckModal(props: DeckProps) {
@@ -176,19 +202,20 @@ export default function ReportDeckModal(props: DeckProps) {
                 value={newAction.due_date}
                 onChange={(e) => setNewAction((p) => ({ ...p, due_date: e.target.value }))}
               />
-              <select
-                className="input md:col-span-3"
-                value={newAction.source}
-                onChange={(e) =>
-                  setNewAction((p) => ({
-                    ...p,
-                    source: e.target.value as 'meeting_decision' | 'team_proposal',
-                  }))
-                }
-              >
-                <option value="meeting_decision">Keputusan Meeting</option>
-                <option value="team_proposal">Usulan Tim</option>
-              </select>
+              <div className="md:col-span-3">
+                <SearchableSelect
+                  options={ACTION_SOURCE_OPTIONS}
+                  value={newAction.source}
+                  onChange={(val) =>
+                    setNewAction((p) => ({
+                      ...p,
+                      source: (val === 'team_proposal' ? 'team_proposal' : 'meeting_decision'),
+                    }))
+                  }
+                  placeholder="Pilih sumber..."
+                  searchPlaceholder="Cari sumber..."
+                />
+              </div>
             </div>
             <div className="flex justify-end gap-2">
               <button
@@ -225,14 +252,59 @@ export default function ReportDeckModal(props: DeckProps) {
               <tbody>
                 {actions.map((a, idx) => {
                   const isMeeting = a.source === 'meeting_decision';
+                  const safeProofHref = getSafeProofUrl(a.proof_url);
+                  const dispOption = CARRY_OVER_DISPOSITION_OPTIONS.find(
+                    (opt) => opt.value === a.carry_over_action
+                  );
+                  const effectiveDue = getEffectiveDueDate(a);
+                  const hasRevisedDue = Boolean(
+                    a.revised_due_date && a.initial_due_date && a.revised_due_date !== a.initial_due_date
+                  );
                   return (
                     <tr key={a.id} className="border-b border-white/5 hover:bg-white/[0.02]">
                       <td className="py-2.5 px-3 text-center font-mono text-neutral-400">{idx + 1}</td>
                       <td className="py-2.5 px-3 font-medium text-white">
-                        {a.title || '—'}
-                        {a.kpi_name && (
-                          <div className="text-[11px] font-mono text-[#D7AF7C] mt-0.5">KPI: {a.kpi_name}</div>
-                        )}
+                        <div>{a.title || '—'}</div>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                          {a.kpi_name && (
+                            <span className="text-[11px] font-mono text-[#D7AF7C]">KPI: {a.kpi_name}</span>
+                          )}
+                          {a.is_carry_over && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-amber-500/20 text-amber-300 border border-amber-400/40">
+                              Carry-Over
+                            </span>
+                          )}
+                          {a.approved_by && a.approved_by.trim() && (
+                            <span
+                              className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-400/40"
+                              title={`Disahkan oleh ${a.approved_by}`}
+                            >
+                              Disahkan ✓
+                            </span>
+                          )}
+                          {safeProofHref && (
+                            <a
+                              href={safeProofHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-sky-500/20 text-sky-300 border border-sky-400/40 hover:bg-sky-500/30 transition-colors"
+                              title={a.proof_name ? `Bukti: ${a.proof_name}` : 'Buka bukti selesai'}
+                            >
+                              Bukti ✓
+                            </a>
+                          )}
+                          {dispOption && (
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono font-semibold border ${
+                                a.carry_over_action === 'eskalasi_h1'
+                                  ? 'bg-red-500/20 text-red-300 border-red-400/45'
+                                  : 'bg-purple-500/20 text-purple-300 border-purple-400/45'
+                              }`}
+                            >
+                              Langkah: {dispOption.label}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-2.5 px-3 text-center">
                         <span
@@ -246,19 +318,36 @@ export default function ReportDeckModal(props: DeckProps) {
                         </span>
                       </td>
                       <td className="py-2.5 px-3 font-semibold text-[#D7AF7C]">{a.owner || '—'}</td>
-                      <td className="py-2.5 px-3 text-center font-mono text-neutral-300">{a.due_date || '—'}</td>
+                      <td className="py-2.5 px-3 text-center font-mono text-neutral-300">
+                        <div>{effectiveDue || '—'}</div>
+                        {hasRevisedDue && (
+                          <div className="text-[10px] text-neutral-500 line-through">{a.initial_due_date}</div>
+                        )}
+                      </td>
                       <td className="py-2.5 px-3 text-center">
                         {onToggleActionStatus ? (
-                          <select
-                            className="no-print rounded-md px-2 py-1 text-xs font-mono font-semibold bg-[#151515] text-white border border-white/20 cursor-pointer"
-                            value={a.status}
-                            disabled={updatingActionId === a.id}
-                            onChange={(e) => handleStatusToggle(a.id, e.target.value as ActionItemStatus)}
-                          >
-                            <option value="open">OPEN</option>
-                            <option value="done">DONE</option>
-                            <option value="blocked">BLOCKED</option>
-                          </select>
+                          <>
+                            <div className="no-print min-w-[116px]">
+                              <SearchableSelect
+                                options={ACTION_STATUS_OPTIONS}
+                                value={a.status}
+                                disabled={updatingActionId === a.id}
+                                onChange={(val) => handleStatusToggle(a.id, val as ActionItemStatus)}
+                                searchPlaceholder="Ubah status..."
+                              />
+                            </div>
+                            <span
+                              className={`hidden print:inline-block badge ${
+                                a.status === 'done'
+                                  ? 'status-achieved'
+                                  : a.status === 'blocked'
+                                    ? 'status-behind'
+                                    : 'status-at-risk'
+                              }`}
+                            >
+                              {a.status}
+                            </span>
+                          </>
                         ) : (
                           <span
                             className={`badge ${
@@ -572,6 +661,70 @@ function NarrativeCard({
   );
 }
 
+function RootCauseSlideCard({
+  body,
+  items,
+}: {
+  body?: string | null;
+  items?: unknown;
+}) {
+  const structured = normalizeRootCauseItems(items);
+  if (structured.length === 0) {
+    return <NarrativeCard title="Root Cause — Akar Masalah" accent="#F87171" body={body} />;
+  }
+  return (
+    <div className="rounded-xl bg-[#131313] border border-white/10 overflow-hidden flex flex-col h-full">
+      <div className="h-1 w-full bg-[#F87171]" />
+      <div className="p-5 flex-1 flex flex-col">
+        <div className="flex items-center justify-between gap-2 mb-3.5">
+          <div className="text-xs font-mono font-bold uppercase tracking-widest text-[#F87171]">
+            Root Cause — Akar Masalah
+          </div>
+          <span className="text-[10px] font-mono text-neutral-400">
+            {structured.length} poin terstruktur
+          </span>
+        </div>
+        <ul className="space-y-2.5 flex-1">
+          {structured.map((item) => {
+            const isDugaan = item.tag === 'Dugaan';
+            const roleLabel = item.role ? ROLE_LABELS[item.role] || item.role : '';
+            const authorInfo = [item.author_name, roleLabel].filter(Boolean).join(' · ');
+            return (
+              <li
+                key={item.id}
+                className="rounded-lg bg-white/[0.03] border border-white/10 p-3 space-y-1.5"
+              >
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span
+                    className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
+                      isDugaan
+                        ? 'bg-amber-500/20 text-amber-300 border-amber-400/45'
+                        : 'bg-sky-500/20 text-sky-300 border-sky-400/45'
+                    }`}
+                  >
+                    #{item.tag}
+                  </span>
+                  {item.kpi_name && (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-[#2A2216] text-[#D7AF7C] border border-[#D7AF7C]/35">
+                      KPI: {item.kpi_name}
+                    </span>
+                  )}
+                  {authorInfo && (
+                    <span className="text-[11px] font-mono text-neutral-400 ml-auto">
+                      {authorInfo}
+                    </span>
+                  )}
+                </div>
+                <div className="text-sm text-neutral-100 leading-relaxed">{item.text}</div>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
 type SnapshotMetaFields = {
   metricCategory?: string | null;
   scoringDirection?: string | null;
@@ -638,7 +791,7 @@ function buildWeeklySlides(
     (k) => k.evalRes.status === 'behind' || k.evalRes.status === 'at_risk'
   ).length;
   const gmvKpi =
-    kpis.find((k) => k.category === 'auto_sum' || /^total\s*gmv/i.test(k.kpi_name)) ||
+    kpis.find((k) => isPrimaryGmvKpi(k)) ||
     kpis.find((k) => k.unitType === 'CURRENCY' && k.metricCategory === 'KPI_UTAMA') ||
     kpis[0];
   const actions = normalizeActionItems(report.action_items);
@@ -850,7 +1003,10 @@ function buildWeeklySlides(
       title: 'Root Cause, Action Plan & Eskalasi Owner',
       render: () => (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5 h-full min-h-[340px]">
-          <NarrativeCard title="Root Cause — Akar Masalah" accent="#F87171" body={report.root_cause} />
+          <RootCauseSlideCard
+            body={report.root_cause}
+            items={(report as WeeklyDeckReport & { root_cause_items?: unknown }).root_cause_items}
+          />
           <div className="grid grid-rows-2 gap-4">
             <NarrativeCard title="Action Plan (Poin Utama)" accent="#D7AF7C" body={report.action_plan} />
             <NarrativeCard
@@ -922,7 +1078,7 @@ function buildMonthlySlides(
     (e) => e.evalRes.status === 'behind' || e.evalRes.status === 'at_risk'
   ).length;
   const gmvRow =
-    scorecard.find((e) => /^total\s*gmv/i.test(e.kpi_name)) ||
+    scorecard.find((e) => isPrimaryGmvKpi(e)) ||
     scorecard.find((e) => e.unitType === 'CURRENCY' && e.metricCategory === 'KPI_UTAMA') ||
     scorecard[0];
 

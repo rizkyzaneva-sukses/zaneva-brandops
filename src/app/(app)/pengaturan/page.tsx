@@ -1,7 +1,8 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
+  DAY_OF_WEEK_OPTIONS,
   ROLE_LABELS,
   ROLE_CLASS,
   parseAutoSumConfig,
@@ -16,9 +17,29 @@ import {
 import SearchableSelect from '@/components/ui/SearchableSelect';
 import { DEFAULT_ACTIVE_DAYS, DEFAULT_DAILY_SCHEDULE, parseActiveDays, parseDailySchedule, serializeActiveDays, serializeDailySchedule } from '@/lib/telegramSchedule';
 import StandupQuestionsEditor from '@/components/settings/StandupQuestionsEditor';
+import NotificationSchedulePanel from '@/components/settings/NotificationSchedulePanel';
 
-interface Brand { id: string; name: string; description: string; status: string; }
-interface User { id: string; email: string; full_name: string; role: string; brand_id: string | null; brand_name: string | null; is_active: boolean; }
+interface Brand {
+  id: string;
+  name: string;
+  description: string;
+  status: string;
+  wrm_day?: number;
+  wrm_time?: string;
+  wrm_reminder_time?: string;
+  telegram_chat_id?: string | null;
+  telegram_topic_id?: string | null;
+}
+interface User {
+  id: string;
+  email: string;
+  full_name: string;
+  role: string;
+  brand_id: string | null;
+  brand_name: string | null;
+  telegram_chat_id?: string | null;
+  is_active: boolean;
+}
 interface KpiConfig {
   kpi_item_id: string;
   kpi_name: string;
@@ -28,6 +49,7 @@ interface KpiConfig {
     category: string;
     description: string | null;
     auto_source_role?: string | null;
+    auto_aggregation?: string | null;
     platform?: string | null;
     order_num: number;
     higher_is_better?: boolean;
@@ -43,6 +65,7 @@ interface KpiFormState {
   unit: string;
   description: string;
   auto_source_role: string;
+  auto_aggregation: 'sum' | 'avg' | 'count';
   auto_sum_formula: AutoSumFormula;
   auto_sum_kpi_names: string;
   auto_sum_target_code: string;
@@ -59,6 +82,7 @@ const DEFAULT_KPI_FORM: KpiFormState = {
   unit: 'currency',
   description: '',
   auto_source_role: '',
+  auto_aggregation: 'sum',
   auto_sum_formula: 'omzet',
   auto_sum_kpi_names: '',
   auto_sum_target_code: 'TOTAL_KONTEN_PUBLISH',
@@ -68,6 +92,20 @@ const DEFAULT_KPI_FORM: KpiFormState = {
   unitType: 'CURRENCY',
   aggregateTargetCode: '',
 };
+
+const KPI_CATEGORY_OPTIONS = [
+  { value: 'manual', label: 'Manual (Input Bebas)' },
+  { value: 'auto_daily_log', label: 'Auto dari Daily Log' },
+  { value: 'auto_sum', label: 'Auto Sum (Agregasi)' },
+];
+
+const AUTO_AGGREGATION_OPTIONS = [
+  { value: 'sum', label: 'SUM — Jumlahkan total (Omzet, Order, Konten)' },
+  { value: 'avg', label: 'AVG — Rata-rata (ROAS, ACOS, Rating, Persentase)' },
+  { value: 'count', label: 'COUNT — Hitung jumlah hari / entri terisi' },
+];
+
+const DAY_LABEL_MAP = new Map<string, string>(DAY_OF_WEEK_OPTIONS.map((d) => [d.value, d.label]));
 
 const METRIC_CATEGORY_OPTIONS: { value: MetricCategoryType; label: string; subtitle: string }[] = [
   { value: 'KPI_UTAMA', label: 'KPI Utama', subtitle: 'Masuk scorecard & dihitung dalam overall score' },
@@ -200,13 +238,39 @@ export default function PengaturanPage() {
   const [kpiLayerFilter, setKpiLayerFilter] = useState<'ALL' | MetricCategoryType>('ALL');
   const [toast, setToast] = useState('');
   const [showBrandModal, setShowBrandModal] = useState(false);
+  const [showEditBrandModal, setShowEditBrandModal] = useState(false);
   const [showUserModal, setShowUserModal] = useState(false);
   const [showEditUserModal, setShowEditUserModal] = useState(false);
   const [brandForm, setBrandForm] = useState({ name: '', description: '', status: 'active' });
-  const [userForm, setUserForm] = useState({ email: '', full_name: '', role: 'creative', brand_id: '', password: 'zaneva123' });
-  const [editUserForm, setEditUserForm] = useState({ id: '', full_name: '' });
+  const [editBrandForm, setEditBrandForm] = useState({
+    id: '',
+    name: '',
+    description: '',
+    wrm_day: '1',
+    wrm_time: '09:00',
+    wrm_reminder_time: '15:00',
+    telegram_chat_id: '',
+    telegram_topic_id: '',
+  });
+  const [userForm, setUserForm] = useState({
+    email: '',
+    full_name: '',
+    role: 'creative',
+    brand_id: '',
+    password: 'zaneva123',
+    telegram_chat_id: '',
+  });
+  const [editUserForm, setEditUserForm] = useState({
+    id: '',
+    role: '',
+    full_name: '',
+    telegram_chat_id: '',
+  });
   const [kpiForm, setKpiForm] = useState<KpiFormState>(DEFAULT_KPI_FORM);
   const [editKpiId, setEditKpiId] = useState<string | null>(null);
+  const [autoEnableNewKpi, setAutoEnableNewKpi] = useState(true);
+  const [autoEnableScope, setAutoEnableScope] = useState<'selected' | 'all'>('selected');
+  const hasAutoSelectedBrandRef = useRef(false);
   const [showKpiModal, setShowKpiModal] = useState(false);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
@@ -281,6 +345,19 @@ export default function PengaturanPage() {
   }, []);
 
   useEffect(() => {
+    if (!hasAutoSelectedBrandRef.current && !selectedBrandForKpi && brands.length > 0) {
+      const firstActive =
+        brands.find((b) => b.status === 'active' && b.name.toLowerCase() !== 'holding') ||
+        brands.find((b) => b.status === 'active') ||
+        brands[0];
+      if (firstActive) {
+        hasAutoSelectedBrandRef.current = true;
+        setSelectedBrandForKpi(firstActive.id);
+      }
+    }
+  }, [brands, selectedBrandForKpi]);
+
+  useEffect(() => {
     if (selectedBrandForKpi) {
       fetch(`/api/kpi-monitor/items?brand_id=${selectedBrandForKpi}`)
         .then(r => r.json()).then(setKpiConfigs);
@@ -300,6 +377,47 @@ export default function PengaturanPage() {
       setBrandForm({ name: '', description: '', status: 'active' });
       setShowBrandModal(false);
       fetch('/api/brands').then(r => r.json()).then(setBrands);
+    }
+  }
+
+  function openEditBrandModal(b: Brand) {
+    setEditBrandForm({
+      id: b.id,
+      name: b.name || '',
+      description: b.description || '',
+      wrm_day: String(typeof b.wrm_day === 'number' ? b.wrm_day : 1),
+      wrm_time: b.wrm_time || '09:00',
+      wrm_reminder_time: b.wrm_reminder_time || '15:00',
+      telegram_chat_id: b.telegram_chat_id || '',
+      telegram_topic_id: b.telegram_topic_id || '',
+    });
+    setShowEditBrandModal(true);
+  }
+
+  async function handleUpdateBrand() {
+    if (!editBrandForm.id || !editBrandForm.name.trim()) return;
+    setSaving(true);
+    const res = await fetch(`/api/brands/${editBrandForm.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: editBrandForm.name.trim(),
+        description: editBrandForm.description.trim() || null,
+        wrm_day: Number(editBrandForm.wrm_day || 1),
+        wrm_time: editBrandForm.wrm_time || '09:00',
+        wrm_reminder_time: editBrandForm.wrm_reminder_time || '15:00',
+        telegram_chat_id: editBrandForm.telegram_chat_id.trim() || null,
+        telegram_topic_id: editBrandForm.telegram_topic_id.trim() || null,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    setSaving(false);
+    if (res.ok) {
+      showToast('✅ Pengaturan brand berhasil diperbarui');
+      setShowEditBrandModal(false);
+      fetch('/api/brands').then(r => r.json()).then(setBrands);
+    } else {
+      showToast(`❌ ${data.error || 'Gagal memperbarui brand'}`);
     }
   }
 
@@ -328,7 +446,7 @@ export default function PengaturanPage() {
 
       if (res.ok) {
         showToast('✅ User berhasil ditambahkan');
-        setUserForm({ email: '', full_name: '', role: 'creative', brand_id: '', password: 'zaneva123' });
+        setUserForm({ email: '', full_name: '', role: 'creative', brand_id: '', password: 'zaneva123', telegram_chat_id: '' });
         setShowUserModal(false);
         fetch('/api/users').then(r => r.json()).then(setUsers);
       } else {
@@ -364,6 +482,7 @@ export default function PengaturanPage() {
       unit: derivedUnit,
       description: kpiForm.description,
       auto_source_role: kpiForm.auto_source_role,
+      auto_aggregation: kpiForm.auto_aggregation,
       auto_sum_formula: kpiForm.auto_sum_formula,
       auto_sum_kpi_names: kpiForm.auto_sum_kpi_names,
       auto_sum_target_code: kpiForm.auto_sum_target_code.trim().toUpperCase(),
@@ -378,8 +497,25 @@ export default function PengaturanPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    setSaving(false);
+    const d = await res.json().catch(() => ({}));
     if (res.ok) {
+      if (!isEdit && autoEnableNewKpi && d?.id) {
+        const targetBrandIds =
+          autoEnableScope === 'all'
+            ? brands.filter((b) => b.status === 'active' && b.name.toLowerCase() !== 'holding').map((b) => b.id)
+            : selectedBrandForKpi
+              ? [selectedBrandForKpi]
+              : [];
+        for (const bId of targetBrandIds) {
+          await fetch(`/api/kpi-monitor/items?brand_id=${bId}`).catch(() => null);
+          await fetch('/api/kpi-monitor/items', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ brand_id: bId, kpi_item_id: d.id, is_enabled: true }),
+          }).catch(() => null);
+        }
+      }
+      setSaving(false);
       showToast(`✅ Master KPI berhasil ${isEdit ? 'diperbarui' : 'ditambahkan'}`);
       setKpiForm(DEFAULT_KPI_FORM);
       setEditKpiId(null);
@@ -390,7 +526,7 @@ export default function PengaturanPage() {
           .then(r => r.json()).then(setKpiConfigs);
       }
     } else {
-      const d = await res.json();
+      setSaving(false);
       showToast(`❌ ${d.error || 'Gagal menyimpan KPI'}`);
     }
   }
@@ -401,6 +537,13 @@ export default function PengaturanPage() {
     const higherIsBetter = c.kpi_item.higher_is_better !== false && c.kpi_item.scoringDirection !== 'LOWER_IS_BETTER';
     const scoringDirection = resolveScoringDirection(c.kpi_item.scoringDirection, higherIsBetter, metricCategory);
     const unitType = resolveUnitType(c.kpi_item.unit, c.kpi_item.unitType, c.kpi_name);
+    const aggRaw = String(c.kpi_item.auto_aggregation || '');
+    const autoAgg: 'sum' | 'avg' | 'count' =
+      aggRaw === 'avg' || aggRaw === 'count' || aggRaw === 'sum'
+        ? aggRaw
+        : unitType === 'DECIMAL' || unitType === 'PERCENT'
+          ? 'avg'
+          : 'sum';
 
     setEditKpiId(c.kpi_item_id);
     setKpiForm({
@@ -409,6 +552,7 @@ export default function PengaturanPage() {
       unit: unitFromUnitType(unitType),
       description: c.kpi_item.description || '',
       auto_source_role: c.kpi_item.auto_source_role || '',
+      auto_aggregation: autoAgg,
       auto_sum_formula: parsedSum.formula,
       auto_sum_kpi_names: parsedSum.kpi_names || '',
       auto_sum_target_code: parsedSum.target_code || 'TOTAL_KONTEN_PUBLISH',
@@ -544,30 +688,43 @@ export default function PengaturanPage() {
   }
 
   function openEditUserModal(user: User) {
-    setEditUserForm({ id: user.id, full_name: user.full_name });
+    setEditUserForm({
+      id: user.id,
+      role: user.role,
+      full_name: user.full_name,
+      telegram_chat_id: user.telegram_chat_id || '',
+    });
     setShowEditUserModal(true);
   }
 
-  async function handleEditUserName() {
-    if (!editUserForm.id || !editUserForm.full_name.trim()) return;
+  async function handleEditUser() {
+    if (!editUserForm.id) return;
+    const isOwnerEditor = currentUser?.role === 'owner';
+    if (isOwnerEditor && !editUserForm.full_name.trim()) return;
     setSaving(true);
+    const bodyPayload: Record<string, unknown> = {
+      telegram_chat_id: editUserForm.telegram_chat_id.trim() || null,
+    };
+    if (isOwnerEditor) {
+      bodyPayload.full_name = editUserForm.full_name.trim();
+    }
     const res = await fetch(`/api/users/${editUserForm.id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ full_name: editUserForm.full_name.trim() }),
+      body: JSON.stringify(bodyPayload),
     });
-    const data = await res.json().catch(() => ({ error: 'Gagal mengubah nama user' }));
+    const data = await res.json().catch(() => ({ error: 'Gagal memperbarui data user' }));
     setSaving(false);
     if (res.ok) {
-      showToast('✅ Nama user berhasil diperbarui');
-      setUsers(prev => prev.map(u => u.id === data.id ? { ...u, full_name: data.full_name } : u));
+      showToast('✅ Data user berhasil diperbarui');
+      setUsers(prev => prev.map(u => u.id === data.id ? { ...u, full_name: data.full_name, telegram_chat_id: data.telegram_chat_id } : u));
       if (currentUser?.id === data.id) {
-        setCurrentUser(prev => prev ? { ...prev, full_name: data.full_name } : prev);
+        setCurrentUser(prev => prev ? { ...prev, full_name: data.full_name, telegram_chat_id: data.telegram_chat_id } : prev);
       }
       setShowEditUserModal(false);
-      setEditUserForm({ id: '', full_name: '' });
+      setEditUserForm({ id: '', role: '', full_name: '', telegram_chat_id: '' });
     } else {
-      showToast(`❌ ${data.error || 'Gagal mengubah nama user'}`);
+      showToast(`❌ ${data.error || 'Gagal memperbarui data user'}`);
     }
   }
 
@@ -712,24 +869,25 @@ export default function PengaturanPage() {
     showToast(data.ok ? `✅ Weekly report terkirim (${data.sent} destinasi)` : `❌ ${data.error || 'Gagal mengirim'}`);
   }
 
+  const isOwnerOrAdmin = Boolean(currentUser && ['owner', 'admin'].includes(currentUser.role));
   const tabs = currentUser?.role === 'owner'
-    ? ['Brand', 'Tim', 'KPI Config', 'Pertanyaan Sprint', 'Telegram', 'Sistem (Owner)']
+    ? ['Brand', 'Tim', 'KPI Config', 'Pertanyaan Sprint', 'Telegram', 'Notifikasi & Jadwal', 'Sistem (Owner)']
     : currentUser?.role === 'admin'
-      ? ['Brand', 'Tim', 'KPI Config', 'Pertanyaan Sprint', 'Telegram']
+      ? ['Brand', 'Tim', 'KPI Config', 'Pertanyaan Sprint', 'Telegram', 'Notifikasi & Jadwal']
       : ['Brand', 'Tim', 'KPI Config'];
 
   return (
     <div>
       <div style={{ marginBottom: 24 }}>
         <h1 style={{ fontSize: 24, fontWeight: 700, marginBottom: 4 }}>Pengaturan</h1>
-        <p style={{ color: 'var(--text-secondary)', fontSize: 14 }}>Konfigurasi brand, tim, dan KPI</p>
+        <p style={{ color: 'var(--text-secondary)', fontSize: 14 }}>Konfigurasi brand, tim, KPI, dan jadwal notifikasi</p>
       </div>
 
       {/* Tabs */}
-      <div style={{ display: 'flex', gap: 0, marginBottom: 24, background: 'var(--bg-surface)', padding: 4, borderRadius: 10, width: 'fit-content', border: '1px solid var(--border)' }}>
+      <div className="flex flex-wrap gap-1 mb-6 bg-[var(--bg-surface)] p-1 rounded-xl border border-[var(--border)] w-full sm:w-fit">
         {tabs.map(tab => (
           <button key={tab} onClick={() => setActiveTab(tab)}
-            style={{ padding: '8px 20px', borderRadius: 8, border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 600, background: activeTab === tab ? 'var(--gold-fill)' : 'transparent', color: activeTab === tab ? '#0B0B0B' : 'var(--text-secondary)', transition: 'background-color 140ms ease, color 140ms ease' }}>
+            style={{ padding: '8px 16px', borderRadius: 8, border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 600, background: activeTab === tab ? 'var(--gold-fill)' : 'transparent', color: activeTab === tab ? '#0B0B0B' : 'var(--text-secondary)', transition: 'background-color 140ms ease, color 140ms ease' }}>
             {tab}
           </button>
         ))}
@@ -738,27 +896,76 @@ export default function PengaturanPage() {
       {/* BRAND TAB */}
       {activeTab === 'Brand' && (
         <div>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 16 }}>
-            <button className="btn btn-primary" onClick={() => setShowBrandModal(true)}>+ Tambah Brand</button>
-          </div>
+          {isOwnerOrAdmin && (
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 16 }}>
+              <button className="btn btn-primary" onClick={() => setShowBrandModal(true)}>+ Tambah Brand</button>
+            </div>
+          )}
           <div className="card">
-            <table className="table">
-              <thead><tr><th>Brand</th><th>Deskripsi</th><th>Status</th><th>Aksi</th></tr></thead>
-              <tbody>
-                {brands.map(b => (
-                  <tr key={b.id}>
-                    <td style={{ fontWeight: 600, color: 'var(--gold)' }}>{b.name}</td>
-                    <td style={{ color: 'var(--text-muted)', fontSize: 13 }}>{b.description || '—'}</td>
-                    <td><span className={`badge ${b.status === 'active' ? 'status-on-track' : 'status-behind'}`}>{b.status}</span></td>
-                    <td>
-                      <button className="btn btn-ghost btn-sm" onClick={() => handleToggleBrand(b.id, b.status)}>
-                        {b.status === 'active' ? 'Nonaktifkan' : 'Aktifkan'}
-                      </button>
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="table min-w-[740px]">
+                <thead>
+                  <tr>
+                    <th>Brand</th>
+                    <th>Deskripsi</th>
+                    <th>Jadwal WRM &amp; H-1</th>
+                    <th>Telegram Chat</th>
+                    <th>Status</th>
+                    <th>Aksi</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {brands.map(b => (
+                    <tr key={b.id}>
+                      <td style={{ fontWeight: 600, color: 'var(--gold)' }}>{b.name}</td>
+                      <td style={{ color: 'var(--text-muted)', fontSize: 13 }}>{b.description || '—'}</td>
+                      <td style={{ fontSize: 12 }}>
+                        <div>
+                          <span className="font-semibold">
+                            {DAY_LABEL_MAP.get(String(b.wrm_day ?? 1)) || 'Senin'}
+                          </span>{' '}
+                          · {b.wrm_time || '09:00'} WIB
+                        </div>
+                        <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                          Reminder H-1: {b.wrm_reminder_time || '15:00'} WIB
+                        </div>
+                      </td>
+                      <td style={{ fontSize: 12 }}>
+                        {b.telegram_chat_id ? (
+                          <div>
+                            <span className="inline-flex items-center px-2 py-0.5 rounded font-mono text-[11px] bg-sky-50 text-sky-800 border border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800">
+                              {b.telegram_chat_id}
+                            </span>
+                            {b.telegram_topic_id && (
+                              <div className="text-[10px] font-mono text-neutral-500 dark:text-neutral-400 mt-0.5">
+                                Topic: {b.telegram_topic_id}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-neutral-400">—</span>
+                        )}
+                      </td>
+                      <td><span className={`badge ${b.status === 'active' ? 'status-on-track' : 'status-behind'}`}>{b.status}</span></td>
+                      <td>
+                        {isOwnerOrAdmin ? (
+                          <div className="flex items-center gap-1.5">
+                            <button className="btn btn-ghost btn-sm" onClick={() => openEditBrandModal(b)}>
+                              ✏️ Edit
+                            </button>
+                            <button className="btn btn-ghost btn-sm" onClick={() => handleToggleBrand(b.id, b.status)}>
+                              {b.status === 'active' ? 'Nonaktifkan' : 'Aktifkan'}
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-neutral-400">Read-only</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
 
           {showBrandModal && (
@@ -779,81 +986,145 @@ export default function PengaturanPage() {
               </div>
             </Modal>
           )}
+
+          {showEditBrandModal && (
+            <Modal title={`Edit Brand: ${editBrandForm.name}`} onClose={() => setShowEditBrandModal(false)}>
+              <div style={{ display: 'grid', gap: 14 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Nama Brand *</label>
+                  <input className="input" value={editBrandForm.name} onChange={e => setEditBrandForm(p => ({ ...p, name: e.target.value }))} placeholder="e.g. Zaneva" />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Deskripsi</label>
+                  <input className="input" value={editBrandForm.description} onChange={e => setEditBrandForm(p => ({ ...p, description: e.target.value }))} placeholder="Deskripsi singkat brand" />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <SearchableSelect
+                      label="Hari WRM *"
+                      options={DAY_OF_WEEK_OPTIONS.map((d) => ({ value: d.value, label: d.label }))}
+                      value={editBrandForm.wrm_day}
+                      onChange={(val) => setEditBrandForm(p => ({ ...p, wrm_day: val || '1' }))}
+                      placeholder="Pilih hari..."
+                      searchPlaceholder="Cari hari..."
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Jam WRM (WIB)</label>
+                    <input className="input" type="time" value={editBrandForm.wrm_time} onChange={e => setEditBrandForm(p => ({ ...p, wrm_time: e.target.value }))} />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Jam Reminder H-1</label>
+                    <input className="input" type="time" value={editBrandForm.wrm_reminder_time} onChange={e => setEditBrandForm(p => ({ ...p, wrm_reminder_time: e.target.value }))} />
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Telegram Chat ID Brand</label>
+                    <input className="input font-mono" value={editBrandForm.telegram_chat_id} onChange={e => setEditBrandForm(p => ({ ...p, telegram_chat_id: e.target.value }))} placeholder="-1001234567890" />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Telegram Topic ID (Opsional)</label>
+                    <input className="input font-mono" value={editBrandForm.telegram_topic_id} onChange={e => setEditBrandForm(p => ({ ...p, telegram_topic_id: e.target.value }))} placeholder="Thread / Topic ID" />
+                  </div>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+                  <button className="btn btn-secondary" onClick={() => setShowEditBrandModal(false)}>Batal</button>
+                  <button className="btn btn-primary" onClick={handleUpdateBrand} disabled={saving || !editBrandForm.name.trim()}>
+                    {saving ? 'Menyimpan...' : 'Simpan Brand'}
+                  </button>
+                </div>
+              </div>
+            </Modal>
+          )}
         </div>
       )}
 
       {/* TIM TAB */}
       {activeTab === 'Tim' && (
         <div>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 16 }}>
-            <button className="btn btn-primary" onClick={() => setShowUserModal(true)}>+ Tambah Anggota</button>
-          </div>
+          {isOwnerOrAdmin && (
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 16 }}>
+              <button className="btn btn-primary" onClick={() => setShowUserModal(true)}>+ Tambah Anggota</button>
+            </div>
+          )}
           <div className="card">
-            <table className="table">
-              <thead><tr><th>Nama</th><th>Email</th><th>Role</th><th>Brand</th><th>Status</th><th>Aksi</th></tr></thead>
-              <tbody>
-                {users.map(u => (
-                  <tr key={u.id}>
-                    <td style={{ fontWeight: 500 }}>{u.full_name}</td>
-                    <td style={{ color: 'var(--text-muted)', fontSize: 12, fontFamily: 'monospace' }}>{u.email}</td>
-                    <td><span className={`badge ${ROLE_CLASS[u.role] || 'role-owner'}`} style={{ fontSize: 9 }}>{ROLE_LABELS[u.role] || u.role}</span></td>
-                    <td style={{ color: 'var(--gold)', fontSize: 13 }}>{u.brand_name || '(Semua)'}</td>
-                    <td>
-                      {currentUser?.role === 'owner' && u.id !== currentUser.id ? (
-                        <button
-                          onClick={() => handleToggleUserStatus(u.id, u.is_active)}
-                          disabled={togglingUserId === u.id}
-                          title={u.is_active ? 'Klik untuk nonaktifkan' : 'Klik untuk aktifkan'}
-                          style={{
-                            width: 44, height: 24, borderRadius: 12, border: 'none', cursor: 'pointer',
-                            background: u.is_active ? 'var(--green)' : 'var(--border)',
-                            transition: 'background 0.2s', position: 'relative',
-                            opacity: togglingUserId === u.id ? 0.5 : 1,
-                          }}
-                        >
-                          <div style={{ position: 'absolute', top: 3, left: u.is_active ? 23 : 3, width: 18, height: 18, borderRadius: '50%', background: 'white', transition: 'left 0.2s' }} />
-                        </button>
-                      ) : (
-                        <span className={`badge ${u.is_active ? 'status-on-track' : 'status-behind'}`} style={{ fontSize: 9 }}>{u.is_active ? 'Aktif' : 'Nonaktif'}</span>
-                      )}
-                    </td>
-                    <td>
-                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                        {currentUser && ['owner', 'admin'].includes(currentUser.role) && (
-                          <button className="btn btn-ghost btn-sm" style={{ fontSize: 11 }} onClick={() => { setResetPwUser(u); setResetPwValue('zaneva123'); setResetPwMsg(''); setShowResetPwModal(true); }}>
-                            🔑 Reset PW
-                          </button>
+            <div className="overflow-x-auto">
+              <table className="table min-w-[760px]">
+                <thead><tr><th>Nama</th><th>Email</th><th>Role</th><th>Brand</th><th>Telegram DM</th><th>Status</th><th>Aksi</th></tr></thead>
+                <tbody>
+                  {users.map(u => (
+                    <tr key={u.id}>
+                      <td style={{ fontWeight: 500 }}>{u.full_name}</td>
+                      <td style={{ color: 'var(--text-muted)', fontSize: 12, fontFamily: 'monospace' }}>{u.email}</td>
+                      <td><span className={`badge ${ROLE_CLASS[u.role] || 'role-owner'}`} style={{ fontSize: 9 }}>{ROLE_LABELS[u.role] || u.role}</span></td>
+                      <td style={{ color: 'var(--gold)', fontSize: 13 }}>{u.brand_name || '(Semua)'}</td>
+                      <td>
+                        {u.telegram_chat_id ? (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded font-mono text-[11px] bg-sky-50 text-sky-800 border border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800">
+                            💬 {u.telegram_chat_id}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-neutral-400">—</span>
                         )}
-                        {currentUser?.role === 'owner' && (
+                      </td>
+                      <td>
+                        {currentUser?.role === 'owner' && u.id !== currentUser.id ? (
                           <button
-                            className="btn btn-ghost btn-sm"
-                            style={{ fontSize: 11 }}
-                            onClick={() => openEditUserModal(u)}
+                            onClick={() => handleToggleUserStatus(u.id, u.is_active)}
+                            disabled={togglingUserId === u.id}
+                            title={u.is_active ? 'Klik untuk nonaktifkan' : 'Klik untuk aktifkan'}
+                            style={{
+                              width: 44, height: 24, borderRadius: 12, border: 'none', cursor: 'pointer',
+                              background: u.is_active ? 'var(--green)' : 'var(--border)',
+                              transition: 'background 0.2s', position: 'relative',
+                              opacity: togglingUserId === u.id ? 0.5 : 1,
+                            }}
                           >
-                            ✏️ Edit Nama
+                            <div style={{ position: 'absolute', top: 3, left: u.is_active ? 23 : 3, width: 18, height: 18, borderRadius: '50%', background: 'white', transition: 'left 0.2s' }} />
                           </button>
+                        ) : (
+                          <span className={`badge ${u.is_active ? 'status-on-track' : 'status-behind'}`} style={{ fontSize: 9 }}>{u.is_active ? 'Aktif' : 'Nonaktif'}</span>
                         )}
-                        {currentUser?.role === 'owner' && u.id !== currentUser.id && (
-                          <button
-                            className="btn btn-ghost btn-sm"
-                            style={{ fontSize: 11, color: '#EF4444' }}
-                            onClick={() => { setDeleteUser(u); setShowDeleteModal(true); }}
-                          >
-                            🗑 Hapus
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                          {isOwnerOrAdmin && (
+                            <button className="btn btn-ghost btn-sm" style={{ fontSize: 11 }} onClick={() => { setResetPwUser(u); setResetPwValue('zaneva123'); setResetPwMsg(''); setShowResetPwModal(true); }}>
+                              🔑 Reset PW
+                            </button>
+                          )}
+                          {(currentUser?.role === 'owner' || (currentUser?.role === 'admin' && u.role !== 'owner')) && (
+                            <button
+                              className="btn btn-ghost btn-sm"
+                              style={{ fontSize: 11 }}
+                              onClick={() => openEditUserModal(u)}
+                            >
+                              ✏️ Edit
+                            </button>
+                          )}
+                          {currentUser?.role === 'owner' && u.id !== currentUser.id && (
+                            <button
+                              className="btn btn-ghost btn-sm"
+                              style={{ fontSize: 11, color: '#EF4444' }}
+                              onClick={() => { setDeleteUser(u); setShowDeleteModal(true); }}
+                            >
+                              🗑 Hapus
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
 
           {showUserModal && (
             <Modal title="Tambah Anggota Tim" onClose={() => setShowUserModal(false)}>
               <div style={{ display: 'grid', gap: 14 }}>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Nama Lengkap *</label>
                     <input className="input" value={userForm.full_name} onChange={e => setUserForm(p => ({ ...p, full_name: e.target.value }))} placeholder="Nama" />
@@ -863,20 +1134,38 @@ export default function PengaturanPage() {
                     <input className="input" type="email" value={userForm.email} onChange={e => setUserForm(p => ({ ...p, email: e.target.value }))} placeholder="email@zaneva.id" />
                   </div>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                  <div>
-                    <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Role *</label>
-                    <select className="input" value={userForm.role} onChange={e => setUserForm(p => ({ ...p, role: e.target.value }))}>
-                      {ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Brand</label>
-                    <select className="input" value={userForm.brand_id} onChange={e => setUserForm(p => ({ ...p, brand_id: e.target.value }))}>
-                      <option value="">— Pilih brand —</option>
-                      {brands.filter(b => b.status === 'active').map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
-                    </select>
-                  </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <SearchableSelect
+                    label="Role *"
+                    options={ROLES.map(r => ({ value: r.value, label: r.label }))}
+                    value={userForm.role}
+                    onChange={(val) => setUserForm(p => ({ ...p, role: val || 'creative' }))}
+                    placeholder="Pilih role..."
+                    searchPlaceholder="Cari role..."
+                  />
+                  <SearchableSelect
+                    label="Brand"
+                    options={[
+                      { value: '', label: '— Semua / Tanpa Brand —' },
+                      ...brands.filter(b => b.status === 'active').map(b => ({ value: b.id, label: b.name })),
+                    ]}
+                    value={userForm.brand_id}
+                    onChange={(val) => setUserForm(p => ({ ...p, brand_id: val }))}
+                    placeholder="— Pilih brand —"
+                    searchPlaceholder="Cari brand..."
+                    allowClear={true}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>
+                    Telegram Chat ID (Opsional, untuk DM Colekan Pagi &amp; H-1 WRM)
+                  </label>
+                  <input
+                    className="input font-mono"
+                    value={userForm.telegram_chat_id}
+                    onChange={e => setUserForm(p => ({ ...p, telegram_chat_id: e.target.value }))}
+                    placeholder="e.g. 123456789"
+                  />
                 </div>
                 <div>
                   <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Password Default</label>
@@ -894,15 +1183,32 @@ export default function PengaturanPage() {
           )}
 
           {showEditUserModal && (
-            <Modal title="Edit Nama User" onClose={() => setShowEditUserModal(false)}>
+            <Modal title="Edit Data User" onClose={() => setShowEditUserModal(false)}>
               <div style={{ display: 'grid', gap: 14 }}>
                 <div>
                   <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Nama Lengkap *</label>
                   <input
                     className="input"
                     value={editUserForm.full_name}
+                    disabled={currentUser?.role !== 'owner'}
                     onChange={e => setEditUserForm(p => ({ ...p, full_name: e.target.value }))}
                     placeholder="Nama user"
+                  />
+                  {currentUser?.role !== 'owner' && (
+                    <p style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
+                      Hanya Owner yang dapat mengubah nama; Admin dapat memperbarui Telegram Chat ID.
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>
+                    Telegram Chat ID (Opsional, untuk DM Colekan Pagi &amp; H-1 WRM)
+                  </label>
+                  <input
+                    className="input font-mono"
+                    value={editUserForm.telegram_chat_id}
+                    onChange={e => setEditUserForm(p => ({ ...p, telegram_chat_id: e.target.value }))}
+                    placeholder="e.g. 123456789"
                   />
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
@@ -910,13 +1216,13 @@ export default function PengaturanPage() {
                     className="btn btn-secondary"
                     onClick={() => {
                       setShowEditUserModal(false);
-                      setEditUserForm({ id: '', full_name: '' });
+                      setEditUserForm({ id: '', role: '', full_name: '', telegram_chat_id: '' });
                     }}
                   >
                     Batal
                   </button>
-                  <button className="btn btn-primary" onClick={handleEditUserName} disabled={saving || !editUserForm.full_name.trim()}>
-                    {saving ? 'Menyimpan...' : 'Simpan Nama'}
+                  <button className="btn btn-primary" onClick={handleEditUser} disabled={saving || (currentUser?.role === 'owner' && !editUserForm.full_name.trim())}>
+                    {saving ? 'Menyimpan...' : 'Simpan Perubahan'}
                   </button>
                 </div>
               </div>
@@ -979,9 +1285,17 @@ export default function PengaturanPage() {
           if (kpiLayerFilter === 'ALL') return true;
           return resolveMetricCategory(c.kpi_item.metricCategory, c.kpi_name) === kpiLayerFilter;
         });
+        const isNoScoreLayer = ['INFO_ONLY', 'DAILY_ACTIVITY', 'PROJECT'].includes(kpiForm.metricCategory);
+        const selectedBrandName = brands.find((b) => b.id === selectedBrandForKpi)?.name || 'Brand Terpilih';
 
         return (
         <div>
+          {!isOwnerOrAdmin && (
+            <div className="mb-4 rounded-xl px-4 py-3 text-xs font-medium bg-amber-50 text-amber-900 border border-amber-300 dark:bg-amber-950/40 dark:text-amber-200 dark:border-amber-800">
+              ℹ️ <strong>Mode Baca Saja</strong> — Konfigurasi Kamus KPI &amp; aktivasi metrik per brand hanya dapat diubah oleh Owner atau Admin.
+            </div>
+          )}
+
           <div className="flex flex-wrap items-end justify-between gap-3 mb-5">
             <div className="flex flex-wrap items-end gap-3 w-full md:w-auto">
               <div className="w-full sm:w-60">
@@ -992,7 +1306,6 @@ export default function PengaturanPage() {
                   onChange={setSelectedBrandForKpi}
                   placeholder="— Pilih brand —"
                   searchPlaceholder="Cari brand..."
-                  allowClear={true}
                 />
               </div>
               <div className="w-full sm:w-52">
@@ -1006,14 +1319,29 @@ export default function PengaturanPage() {
                 />
               </div>
             </div>
-            <button className="btn btn-primary" onClick={() => { setEditKpiId(null); setKpiForm(DEFAULT_KPI_FORM); setShowKpiModal(true); }}>+ Tambah Master KPI</button>
+            {isOwnerOrAdmin && (
+              <button
+                className="btn btn-primary"
+                onClick={() => {
+                  setEditKpiId(null);
+                  setKpiForm(DEFAULT_KPI_FORM);
+                  setAutoEnableNewKpi(true);
+                  setAutoEnableScope(selectedBrandForKpi ? 'selected' : 'all');
+                  setShowKpiModal(true);
+                }}
+              >
+                + Tambah Master KPI
+              </button>
+            )}
           </div>
 
           {selectedBrandForKpi && (
             <div className="card">
               <div className="flex items-center justify-between flex-wrap gap-2 mb-4">
                 <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                  Toggle KPI yang ingin dimonitor untuk brand ini. Drag atau gunakan tombol ↑↓ untuk mengatur urutan tampilan KPI.
+                  {isOwnerOrAdmin
+                    ? 'Toggle KPI yang ingin dimonitor untuk brand ini. Drag atau gunakan tombol ↑↓ untuk mengatur urutan tampilan KPI.'
+                    : 'Daftar metrik KPI yang aktif dan dimonitor pada brand ini.'}
                 </p>
                 <span className="text-xs text-slate-500 dark:text-neutral-400">
                   {visibleKpiConfigs.length} dari {kpiConfigs.length} KPI
@@ -1029,13 +1357,13 @@ export default function PengaturanPage() {
                       <th>Unit &amp; Arah Skor</th>
                       <th>Sumber &amp; Kode Agregasi</th>
                       <th>Aktif</th>
-                      <th>Aksi</th>
+                      {isOwnerOrAdmin && <th>Aksi</th>}
                     </tr>
                   </thead>
                   <tbody>
                     {visibleKpiConfigs.length === 0 ? (
                       <tr>
-                        <td colSpan={7} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 28 }}>
+                        <td colSpan={isOwnerOrAdmin ? 7 : 6} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 28 }}>
                           Tidak ada KPI untuk layer yang dipilih.
                         </td>
                       </tr>
@@ -1053,12 +1381,12 @@ export default function PengaturanPage() {
                       return (
                         <tr
                           key={c.kpi_item_id}
-                          draggable
-                          onDragStart={() => handleDragStart(realIdx)}
-                          onDragOver={(e) => handleDragOver(e, realIdx)}
-                          onDragEnd={handleDragEnd}
+                          draggable={isOwnerOrAdmin}
+                          onDragStart={() => isOwnerOrAdmin && handleDragStart(realIdx)}
+                          onDragOver={(e) => isOwnerOrAdmin && handleDragOver(e, realIdx)}
+                          onDragEnd={() => isOwnerOrAdmin && handleDragEnd()}
                           style={{
-                            cursor: 'grab',
+                            cursor: isOwnerOrAdmin ? 'grab' : 'default',
                             opacity: dragIdx === realIdx ? 0.5 : 1,
                             background: dragOverIdx === realIdx ? 'rgba(212,175,55,0.1)' : undefined,
                             borderLeft: dragOverIdx === realIdx ? '3px solid var(--gold)' : '3px solid transparent',
@@ -1066,21 +1394,27 @@ export default function PengaturanPage() {
                           }}
                         >
                           <td style={{ textAlign: 'center' }}>
-                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
-                              <button
-                                onClick={() => prevRealIdx >= 0 && handleMoveKpi(realIdx, prevRealIdx)}
-                                disabled={visIdx === 0}
-                                style={{ background: 'none', border: 'none', cursor: visIdx === 0 ? 'not-allowed' : 'pointer', color: visIdx === 0 ? 'var(--border)' : 'var(--text-secondary)', fontSize: 14, padding: '2px 6px', borderRadius: 4, lineHeight: 1 }}
-                                title="Pindah ke atas"
-                              >▲</button>
-                              <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, userSelect: 'none' }}>☰</span>
-                              <button
-                                onClick={() => nextRealIdx >= 0 && handleMoveKpi(realIdx, nextRealIdx)}
-                                disabled={visIdx === visibleKpiConfigs.length - 1}
-                                style={{ background: 'none', border: 'none', cursor: visIdx === visibleKpiConfigs.length - 1 ? 'not-allowed' : 'pointer', color: visIdx === visibleKpiConfigs.length - 1 ? 'var(--border)' : 'var(--text-secondary)', fontSize: 14, padding: '2px 6px', borderRadius: 4, lineHeight: 1 }}
-                                title="Pindah ke bawah"
-                              >▼</button>
-                            </div>
+                            {isOwnerOrAdmin ? (
+                              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+                                <button
+                                  onClick={() => prevRealIdx >= 0 && handleMoveKpi(realIdx, prevRealIdx)}
+                                  disabled={visIdx === 0}
+                                  style={{ background: 'none', border: 'none', cursor: visIdx === 0 ? 'not-allowed' : 'pointer', color: visIdx === 0 ? 'var(--border)' : 'var(--text-secondary)', fontSize: 14, padding: '2px 6px', borderRadius: 4, lineHeight: 1 }}
+                                  title="Pindah ke atas"
+                                >▲</button>
+                                <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, userSelect: 'none' }}>☰</span>
+                                <button
+                                  onClick={() => nextRealIdx >= 0 && handleMoveKpi(realIdx, nextRealIdx)}
+                                  disabled={visIdx === visibleKpiConfigs.length - 1}
+                                  style={{ background: 'none', border: 'none', cursor: visIdx === visibleKpiConfigs.length - 1 ? 'not-allowed' : 'pointer', color: visIdx === visibleKpiConfigs.length - 1 ? 'var(--border)' : 'var(--text-secondary)', fontSize: 14, padding: '2px 6px', borderRadius: 4, lineHeight: 1 }}
+                                  title="Pindah ke bawah"
+                                >▼</button>
+                              </div>
+                            ) : (
+                              <span className="text-xs font-mono text-neutral-500 dark:text-neutral-400">
+                                {visIdx + 1}
+                              </span>
+                            )}
                           </td>
                           <td>
                             <div style={{ fontWeight: 500 }}>{c.kpi_name}</div>
@@ -1109,6 +1443,7 @@ export default function PengaturanPage() {
                           <td>
                             <div style={{ fontSize: 12, color: 'var(--text-muted)', textTransform: 'capitalize' }}>
                               {c.kpi_item.category.replace(/_/g, ' ')}
+                              {c.kpi_item.auto_aggregation ? ` (${c.kpi_item.auto_aggregation.toUpperCase()})` : ''}
                             </div>
                             {c.kpi_item.aggregateTargetCode && (
                               <span className="inline-flex items-center mt-1 px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold border bg-indigo-50 text-indigo-800 border-indigo-300 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800">
@@ -1117,23 +1452,31 @@ export default function PengaturanPage() {
                             )}
                           </td>
                           <td>
-                            <button
-                              onClick={() => handleToggleKpi(c.kpi_item_id, c.is_enabled)}
-                              style={{
-                                width: 44, height: 24, borderRadius: 12, border: 'none', cursor: 'pointer',
-                                background: c.is_enabled ? 'var(--green)' : 'var(--border)',
-                                transition: 'background 0.2s', position: 'relative',
-                              }}
-                            >
-                              <div style={{ position: 'absolute', top: 3, left: c.is_enabled ? 23 : 3, width: 18, height: 18, borderRadius: '50%', background: 'white', transition: 'left 0.2s' }} />
-                            </button>
+                            {isOwnerOrAdmin ? (
+                              <button
+                                onClick={() => handleToggleKpi(c.kpi_item_id, c.is_enabled)}
+                                style={{
+                                  width: 44, height: 24, borderRadius: 12, border: 'none', cursor: 'pointer',
+                                  background: c.is_enabled ? 'var(--green)' : 'var(--border)',
+                                  transition: 'background 0.2s', position: 'relative',
+                                }}
+                              >
+                                <div style={{ position: 'absolute', top: 3, left: c.is_enabled ? 23 : 3, width: 18, height: 18, borderRadius: '50%', background: 'white', transition: 'left 0.2s' }} />
+                              </button>
+                            ) : (
+                              <span className={`badge ${c.is_enabled ? 'status-on-track' : 'status-behind'}`} style={{ fontSize: 9 }}>
+                                {c.is_enabled ? 'Aktif' : 'Nonaktif'}
+                              </span>
+                            )}
                           </td>
-                          <td>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                              <button className="btn btn-ghost btn-sm" onClick={() => openEditKpiModal(c)} style={{ padding: '4px 8px', fontSize: 12 }}>Edit</button>
-                              <button className="btn btn-ghost btn-sm" onClick={() => handleDeleteKpi(c.kpi_item_id, c.kpi_name)} style={{ padding: '4px 8px', fontSize: 12, color: '#EF4444' }}>Hapus</button>
-                            </div>
-                          </td>
+                          {isOwnerOrAdmin && (
+                            <td>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <button className="btn btn-ghost btn-sm" onClick={() => openEditKpiModal(c)} style={{ padding: '4px 8px', fontSize: 12 }}>Edit</button>
+                                <button className="btn btn-ghost btn-sm" onClick={() => handleDeleteKpi(c.kpi_item_id, c.kpi_name)} style={{ padding: '4px 8px', fontSize: 12, color: '#EF4444' }}>Hapus</button>
+                              </div>
+                            </td>
+                          )}
                         </tr>
                       );
                     })}
@@ -1143,7 +1486,7 @@ export default function PengaturanPage() {
             </div>
           )}
 
-          {showKpiModal && (
+          {showKpiModal && isOwnerOrAdmin && (
             <Modal title={editKpiId ? "Edit Master KPI" : "Tambah Master KPI Baru"} onClose={() => setShowKpiModal(false)}>
               <div style={{ display: 'grid', gap: 14 }}>
                 <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>KPI ini ada di Kamus KPI dan bisa diaktifkan/dinonaktifkan untuk setiap brand. {editKpiId && 'Perubahan di sini akan berdampak ke semua brand yang menggunakan KPI ini.'}</p>
@@ -1154,8 +1497,8 @@ export default function PengaturanPage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Kategori Layer *</label>
                     <SearchableSelect
+                      label="Kategori Layer *"
                       options={METRIC_CATEGORY_OPTIONS.map(o => ({ value: o.value, label: o.label, subtitle: o.subtitle }))}
                       value={kpiForm.metricCategory}
                       onChange={(val) => {
@@ -1176,8 +1519,8 @@ export default function PengaturanPage() {
                     />
                   </div>
                   <div>
-                    <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Tipe Satuan (UnitType) *</label>
                     <SearchableSelect
+                      label="Tipe Satuan (UnitType) *"
                       options={UNIT_TYPE_OPTIONS}
                       value={kpiForm.unitType}
                       onChange={(val) => {
@@ -1186,6 +1529,12 @@ export default function PengaturanPage() {
                           ...p,
                           unitType: nextUnitType,
                           unit: unitFromUnitType(nextUnitType),
+                          auto_aggregation:
+                            !editKpiId
+                              ? nextUnitType === 'DECIMAL' || nextUnitType === 'PERCENT'
+                                ? 'avg'
+                                : 'sum'
+                              : p.auto_aggregation,
                         }));
                       }}
                       placeholder="Pilih tipe satuan..."
@@ -1196,32 +1545,54 @@ export default function PengaturanPage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Sumber Data / Tipe Input *</label>
-                    <select className="input" value={kpiForm.category} onChange={e => setKpiForm(p => ({ ...p, category: e.target.value }))}>
-                      <option value="manual">Manual (Input Bebas)</option>
-                      <option value="auto_daily_log">Auto dari Daily Log</option>
-                      <option value="auto_sum">Auto Sum (Agregasi)</option>
-                    </select>
+                    <SearchableSelect
+                      label="Sumber Data / Tipe Input *"
+                      options={KPI_CATEGORY_OPTIONS}
+                      value={kpiForm.category}
+                      onChange={(val) => setKpiForm(p => ({ ...p, category: val || 'manual' }))}
+                      placeholder="Pilih sumber data..."
+                      searchPlaceholder="Cari tipe..."
+                    />
                   </div>
                   <div>
-                    <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Arah Skor (Scoring Direction) *</label>
-                    <select
-                      className="input"
+                    <SearchableSelect
+                      label="Arah Skor (Scoring Direction) *"
+                      options={SCORING_DIRECTION_OPTIONS}
                       value={kpiForm.scoringDirection}
-                      onChange={e => {
-                        const nextDir = e.target.value as ScoringDirectionType;
+                      disabled={isNoScoreLayer}
+                      onChange={(val) => {
+                        const nextDir = (val || 'HIGHER_IS_BETTER') as ScoringDirectionType;
                         setKpiForm(p => ({
                           ...p,
                           scoringDirection: nextDir,
                           higher_is_better: nextDir !== 'LOWER_IS_BETTER',
                         }));
                       }}
-                    >
-                      {SCORING_DIRECTION_OPTIONS.map(o => (
-                        <option key={o.value} value={o.value}>{o.label}</option>
-                      ))}
-                    </select>
+                      placeholder="Pilih arah skor..."
+                      searchPlaceholder="Cari arah skor..."
+                    />
+                    {isNoScoreLayer && (
+                      <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1">
+                        Otomatis dikunci ke NO_SCORE untuk layer {kpiForm.metricCategory}.
+                      </p>
+                    )}
                   </div>
+                </div>
+
+                <div>
+                  <SearchableSelect
+                    label="Agregasi Mingguan / Bulanan (auto_aggregation)"
+                    options={AUTO_AGGREGATION_OPTIONS}
+                    value={kpiForm.auto_aggregation}
+                    onChange={(val) =>
+                      setKpiForm(p => ({
+                        ...p,
+                        auto_aggregation: (val === 'avg' || val === 'count' ? val : 'sum'),
+                      }))
+                    }
+                    placeholder="Pilih metode agregasi..."
+                    searchPlaceholder="Cari agregasi..."
+                  />
                 </div>
 
                 {kpiForm.category === 'auto_sum' && (
@@ -1232,8 +1603,8 @@ export default function PengaturanPage() {
 
                 {kpiForm.category === 'auto_sum' && (
                   <div>
-                    <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Rumus Agregasi</label>
                     <SearchableSelect
+                      label="Rumus Agregasi"
                       options={AUTO_SUM_FORMULA_OPTIONS}
                       value={kpiForm.auto_sum_formula}
                       onChange={(val) => setKpiForm(p => ({ ...p, auto_sum_formula: (val || 'omzet') as AutoSumFormula }))}
@@ -1267,17 +1638,22 @@ export default function PengaturanPage() {
 
                 {kpiForm.category === 'auto_sum' && (kpiForm.auto_sum_formula === 'by_role' || kpiForm.auto_sum_formula === 'custom') && (
                   <div>
-                    <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>
-                      {kpiForm.auto_sum_formula === 'by_role' ? 'Filter berdasarkan Role' : 'Pilih KPI yang dijumlahkan'}
-                    </label>
                     {kpiForm.auto_sum_formula === 'by_role' && (
-                      <select className="input" value={kpiForm.auto_source_role} onChange={e => setKpiForm(p => ({ ...p, auto_source_role: e.target.value }))}>
-                        <option value="">— Pilih Role —</option>
-                        {ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
-                      </select>
+                      <SearchableSelect
+                        label="Filter berdasarkan Role"
+                        options={[{ value: '', label: '— Semua Role —' }, ...ROLES.map(r => ({ value: r.value, label: r.label }))]}
+                        value={kpiForm.auto_source_role}
+                        onChange={(val) => setKpiForm(p => ({ ...p, auto_source_role: val }))}
+                        placeholder="— Pilih Role —"
+                        searchPlaceholder="Cari role..."
+                        allowClear={true}
+                      />
                     )}
                     {kpiForm.auto_sum_formula === 'custom' && (
-                      <input className="input" value={kpiForm.auto_sum_kpi_names || ''} onChange={e => setKpiForm(p => ({ ...p, auto_sum_kpi_names: e.target.value }))} placeholder="Nama KPI dipisah koma, e.g. Omzet Shopee, Omzet TikTok" />
+                      <div>
+                        <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Pilih KPI yang dijumlahkan</label>
+                        <input className="input" value={kpiForm.auto_sum_kpi_names || ''} onChange={e => setKpiForm(p => ({ ...p, auto_sum_kpi_names: e.target.value }))} placeholder="Nama KPI dipisah koma, e.g. Omzet Shopee, Omzet TikTok" />
+                      </div>
                     )}
                   </div>
                 )}
@@ -1314,11 +1690,15 @@ export default function PengaturanPage() {
                 </div>
 
                 <div>
-                  <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Ditugaskan ke (Role) *</label>
-                  <select className="input" value={kpiForm.auto_source_role} onChange={e => setKpiForm(p => ({ ...p, auto_source_role: e.target.value }))}>
-                    <option value="">— Pilih Role —</option>
-                    {ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
-                  </select>
+                  <SearchableSelect
+                    label="Ditugaskan ke (Role) *"
+                    options={[{ value: '', label: '— Tidak Spesifik / Semua —' }, ...ROLES.map(r => ({ value: r.value, label: r.label }))]}
+                    value={kpiForm.auto_source_role}
+                    onChange={(val) => setKpiForm(p => ({ ...p, auto_source_role: val }))}
+                    placeholder="— Pilih Role —"
+                    searchPlaceholder="Cari role..."
+                    allowClear={true}
+                  />
                   <p style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
                     {kpiForm.category === 'auto_daily_log'
                       ? 'Role ini yang akan melihat kolom inputan KPI ini di form Sprint Sore mereka.'
@@ -1332,9 +1712,39 @@ export default function PengaturanPage() {
                   <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Deskripsi</label>
                   <input className="input" value={kpiForm.description} onChange={e => setKpiForm(p => ({ ...p, description: e.target.value }))} placeholder="Penjelasan singkat tentang KPI ini" />
                 </div>
+
+                {!editKpiId && (
+                  <div className="rounded-xl p-3 bg-neutral-50 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 space-y-2.5">
+                    <label className="flex items-center gap-2 text-xs font-semibold text-neutral-800 dark:text-neutral-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={autoEnableNewKpi}
+                        onChange={(e) => setAutoEnableNewKpi(e.target.checked)}
+                      />
+                      <span>Langsung aktifkan pada brand terpilih / semua brand aktif</span>
+                    </label>
+                    {autoEnableNewKpi && (
+                      <SearchableSelect
+                        options={[
+                          ...(selectedBrandForKpi
+                            ? [{ value: 'selected', label: `Hanya brand terpilih (${selectedBrandName})` }]
+                            : []),
+                          { value: 'all', label: 'Semua brand aktif' },
+                        ]}
+                        value={autoEnableScope}
+                        onChange={(val) => setAutoEnableScope(val === 'all' ? 'all' : 'selected')}
+                        placeholder="Pilih cakupan brand..."
+                        searchPlaceholder="Cari opsi..."
+                      />
+                    )}
+                  </div>
+                )}
+
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 8 }}>
                   <button className="btn btn-secondary" onClick={() => setShowKpiModal(false)}>Batal</button>
-                  <button className="btn btn-primary" onClick={handleSaveKpi} disabled={saving || !kpiForm.name}>Simpan ke Kamus KPI</button>
+                  <button className="btn btn-primary" onClick={handleSaveKpi} disabled={saving || !kpiForm.name}>
+                    {saving ? 'Menyimpan...' : 'Simpan ke Kamus KPI'}
+                  </button>
                 </div>
               </div>
             </Modal>
@@ -1542,6 +1952,11 @@ export default function PengaturanPage() {
         </div>
       )}
 
+      {/* NOTIFIKASI & JADWAL TAB */}
+      {activeTab === 'Notifikasi & Jadwal' && isOwnerOrAdmin && (
+        <NotificationSchedulePanel onToast={showToast} />
+      )}
+
       {/* SISTEM TAB */}
       {activeTab === 'Sistem (Owner)' && currentUser?.role === 'owner' && (
         <div style={{ display: 'grid', gap: 24 }}>
@@ -1564,9 +1979,9 @@ export default function PengaturanPage() {
               </button>
             </div>
             {layerMigrationResult && (
-              <div className="mt-4 p-4 rounded-xl border border-sky-200 bg-white dark:border-sky-800/60 dark:bg-neutral-900/80">
+              <div className="mt-4 p-4 rounded-xl border border-sky-200 bg-white dark:border-sky-800/60 dark:bg-neutral-900/80 space-y-3">
                 {typeof layerMigrationResult.message === 'string' && layerMigrationResult.message && (
-                  <div className="text-sm font-medium text-emerald-700 dark:text-emerald-300 mb-2">
+                  <div className="text-sm font-medium text-emerald-700 dark:text-emerald-300">
                     ✅ {layerMigrationResult.message}
                   </div>
                 )}
@@ -1598,6 +2013,56 @@ export default function PengaturanPage() {
                     return [];
                   })}
                 </div>
+
+                {Array.isArray(layerMigrationResult.merged_duplicates) && (
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-neutral-400">
+                      Duplikat KPI Digabungkan ({layerMigrationResult.merged_duplicates.length})
+                    </div>
+                    {layerMigrationResult.merged_duplicates.length === 0 ? (
+                      <div className="text-xs text-slate-500 dark:text-neutral-400">
+                        Tidak ada duplikat KPI ditemukan.
+                      </div>
+                    ) : (
+                      <div className="grid gap-1.5">
+                        {(layerMigrationResult.merged_duplicates as {
+                          group?: string;
+                          kept_id?: string;
+                          deactivated_ids?: string[];
+                          standups_migrated?: number;
+                        }[]).map((md, idx) => (
+                          <div
+                            key={`${md.group || 'dup'}-${idx}`}
+                            className="rounded-lg px-3 py-2 text-xs bg-slate-50 dark:bg-neutral-800/80 border border-slate-200 dark:border-neutral-700 text-slate-800 dark:text-neutral-200 flex flex-wrap items-center justify-between gap-2"
+                          >
+                            <span className="font-semibold">{md.group || 'Duplikat'}</span>
+                            <span className="font-mono text-[11px] text-slate-600 dark:text-neutral-300">
+                              Dipertahankan: {md.kept_id || '—'} · Dinonaktifkan: {md.deactivated_ids?.length || 0} · Standup dimigrasi: {md.standups_migrated || 0}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {Array.isArray(layerMigrationResult.ensured_kpis) && layerMigrationResult.ensured_kpis.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-neutral-400">
+                      KPI Wajib Tersinkronisasi ({layerMigrationResult.ensured_kpis.length})
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(layerMigrationResult.ensured_kpis as string[]).map((kpiName) => (
+                        <span
+                          key={kpiName}
+                          className="inline-flex items-center px-2.5 py-1 rounded-md text-xs font-semibold border bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800"
+                        >
+                          ✓ {kpiName}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>

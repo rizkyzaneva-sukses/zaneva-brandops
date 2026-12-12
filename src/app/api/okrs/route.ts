@@ -6,14 +6,23 @@ import { sessionOptions, SessionData } from '@/lib/session';
 import { parseNum, type UnitTypeValue } from '@/lib/utils';
 import { isYearArchived } from '@/lib/yearArchive';
 
-const ALLOWED_ROLES = ['owner', 'admin', 'brand_manager'];
+const ALL_AUTHENTICATED_ROLES = [
+  'owner',
+  'admin',
+  'brand_manager',
+  'creative',
+  'public_relation',
+  'admin_marketplace',
+  'rnd',
+];
+const MANAGER_ROLES = ['owner', 'admin', 'brand_manager'];
 const VALID_QUARTERS = new Set(['Q1', 'Q2', 'Q3', 'Q4']);
 const VALID_UNIT_TYPES = new Set<string>(['CURRENCY', 'INTEGER', 'PERCENT', 'DECIMAL']);
 
 export async function GET(req: NextRequest) {
   const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
   if (!session.user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!ALLOWED_ROLES.includes(session.user.role)) {
+  if (!ALL_AUTHENTICATED_ROLES.includes(session.user.role)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -23,13 +32,13 @@ export async function GET(req: NextRequest) {
   const quarterParam = searchParams.get('quarter')?.trim().toUpperCase();
 
   const where: Record<string, unknown> = {};
-  if (session.user.role === 'brand_manager') {
+  if (['owner', 'admin'].includes(session.user.role)) {
+    if (brandParam) where.brand_id = brandParam;
+  } else {
     if (!session.user.brand_id) {
-      return NextResponse.json({ error: 'Brand tidak terikat ke akun Brand Manager' }, { status: 403 });
+      return NextResponse.json({ error: 'Brand tidak terikat ke akun pengguna' }, { status: 403 });
     }
     where.brand_id = session.user.brand_id;
-  } else if (brandParam) {
-    where.brand_id = brandParam;
   }
 
   if (yearParam && yearParam !== 'all' && /^\d{4}$/.test(yearParam)) {
@@ -53,7 +62,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
   if (!session.user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!ALLOWED_ROLES.includes(session.user.role)) {
+  if (!MANAGER_ROLES.includes(session.user.role)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -148,7 +157,7 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
   if (!session.user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!ALLOWED_ROLES.includes(session.user.role)) {
+  if (!MANAGER_ROLES.includes(session.user.role)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -249,7 +258,7 @@ export async function PATCH(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
   if (!session.user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!ALLOWED_ROLES.includes(session.user.role)) {
+  if (!MANAGER_ROLES.includes(session.user.role)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 

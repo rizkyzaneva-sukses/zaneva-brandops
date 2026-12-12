@@ -1,10 +1,11 @@
 'use client';
 
-import { useState, FormEvent } from 'react';
+import { useState, useEffect, FormEvent } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   BarChart3,
+  BellRing,
   BookOpen,
   Building2,
   CalendarRange,
@@ -23,13 +24,15 @@ import {
   Target,
   TrendingUp,
   Trophy,
+  Tv,
   Users,
   X,
   Zap,
 } from 'lucide-react';
 import { SessionUser } from '@/lib/session';
-import { ROLE_LABELS, canAccess } from '@/lib/utils';
+import { ROLE_LABELS, canAccess, formatDateID, getBusinessNow } from '@/lib/utils';
 import { useTheme } from './ThemeProvider';
+import NotificationBell from './NotificationBell';
 
 type NavSection = 'UTAMA' | 'HARIAN' | 'KPI_TARGET' | 'LAPORAN' | 'SISTEM';
 
@@ -59,14 +62,16 @@ const NAV_ITEMS: NavItem[] = [
   { path: '/annual-target', label: 'Target Tahunan', icon: Trophy, roles: ['owner', 'admin', 'brand_manager'], section: 'KPI_TARGET' },
   { path: '/kpi-target', label: 'Target KPI', icon: Target, roles: ['owner', 'admin'], section: 'KPI_TARGET' },
   { path: '/kpi-monitor', label: 'Monitor KPI', icon: TrendingUp, roles: ['owner', 'admin', 'brand_manager'], section: 'KPI_TARGET' },
-  { path: '/rekap-kpi', label: 'Rekap KPI Bulanan', icon: Layers, roles: ['owner', 'admin', 'brand_manager'], section: 'KPI_TARGET' },
-  { path: '/action-tracker', label: 'Action Tracker', icon: CheckSquare, roles: ['owner', 'admin', 'brand_manager'], section: 'KPI_TARGET' },
-  { path: '/weekly-report', label: 'Weekly Report', icon: CalendarRange, roles: ['owner', 'admin', 'brand_manager'], section: 'LAPORAN' },
+  { path: '/rekap-kpi', label: 'Rekap KPI Bulanan', icon: Layers, roles: ['all'], section: 'KPI_TARGET' },
+  { path: '/action-tracker', label: 'Action Tracker', icon: CheckSquare, roles: ['all'], section: 'KPI_TARGET' },
+  { path: '/tv-mode', label: 'TV Mode (Live)', icon: Tv, roles: ['all'], section: 'KPI_TARGET' },
+  { path: '/weekly-report', label: 'Weekly Report', icon: CalendarRange, roles: ['all'], section: 'LAPORAN' },
   { path: '/monthly-report', label: 'Monthly Report', icon: BarChart3, roles: ['owner', 'admin', 'brand_manager'], section: 'LAPORAN' },
   { path: '/portfolio', label: 'Portfolio', icon: Building2, roles: ['owner', 'admin'], section: 'LAPORAN' },
   { path: '/individual-report', label: 'Laporan Kinerja', icon: Users, roles: ['owner', 'admin', 'brand_manager'], section: 'LAPORAN' },
   { path: '/guide', label: 'Panduan', icon: BookOpen, roles: ['all'], section: 'SISTEM' },
   { path: '/pengaturan', label: 'Pengaturan', icon: Settings, roles: ['owner', 'admin', 'brand_manager'], section: 'SISTEM' },
+  { path: '/pengaturan-notifikasi', label: 'Notifikasi & Jadwal', icon: BellRing, roles: ['owner', 'admin'], section: 'SISTEM' },
 ];
 
 const SIDEBAR_ROLE_BADGE: Record<string, string> = {
@@ -85,13 +90,23 @@ export default function AppShell({ user, children }: { user: SessionUser; childr
   const { theme, cycleTheme } = useTheme();
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [todayText, setTodayText] = useState('');
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [pwForm, setPwForm] = useState({ current_password: '', new_password: '', confirm_password: '' });
   const [pwError, setPwError] = useState('');
   const [pwSuccess, setPwSuccess] = useState('');
   const [pwLoading, setPwLoading] = useState(false);
 
+  useEffect(() => {
+    setTodayText(formatDateID(getBusinessNow()));
+  }, []);
+
   const visibleNav = NAV_ITEMS.filter((item) => canAccess(user.role, item.roles));
+  const currentNav = NAV_ITEMS.find((item) =>
+    item.path === '/dashboard'
+      ? pathname === '/' || pathname === '/dashboard'
+      : pathname.startsWith(item.path)
+  );
   const ThemeIcon = theme === 'dark' ? Moon : theme === 'system' ? Monitor : Sun;
   const themeLabel = theme === 'dark' ? 'Gelap' : theme === 'system' ? 'Sistem' : 'Terang';
 
@@ -298,15 +313,18 @@ export default function AppShell({ user, children }: { user: SessionUser; childr
           <span className="font-display font-bold text-sm truncate text-white">ZANEVA BrandOps</span>
         </div>
 
-        <button
-          type="button"
-          onClick={cycleTheme}
-          aria-label={`Tema: ${themeLabel}`}
-          title={`Tema: ${themeLabel}`}
-          className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg bg-white/10 active:bg-white/20 transition-colors"
-        >
-          <ThemeIcon className="w-4 h-4" />
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <NotificationBell variant="dark-header" />
+          <button
+            type="button"
+            onClick={cycleTheme}
+            aria-label={`Tema: ${themeLabel}`}
+            title={`Tema: ${themeLabel}`}
+            className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg bg-white/10 active:bg-white/20 transition-colors"
+          >
+            <ThemeIcon className="w-4 h-4" />
+          </button>
+        </div>
       </header>
 
       {/* Mobile Drawer */}
@@ -326,6 +344,36 @@ export default function AppShell({ user, children }: { user: SessionUser; childr
 
       {/* Main Content */}
       <main className="flex-1 min-w-0 min-h-dvh main-content">
+        <div className="hidden lg:flex items-center justify-between gap-4 px-8 py-2.5 border-b border-line bg-surface/90 backdrop-blur-sm sticky top-0 z-30 no-print">
+          <div className="flex items-center gap-2.5 text-xs min-w-0">
+            <span className="font-semibold text-ink truncate">
+              {currentNav?.label || 'ZANEVA BrandOps'}
+            </span>
+            {todayText && (
+              <>
+                <span className="text-muted">·</span>
+                <span className="text-muted font-mono truncate">{todayText}</span>
+              </>
+            )}
+            {user.brand_name && (
+              <span className="px-2 py-0.5 rounded text-[11px] font-mono font-semibold bg-amberOps-bg text-amberOps border border-amberOps/25 truncate">
+                {user.brand_name}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <Link
+              href="/tv-mode"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-line bg-canvas hover:border-[#7A5223] dark:hover:border-[#D7AF7C] text-ink transition-colors"
+              title="Buka Smart TV Live Scoreboard"
+            >
+              <Tv className="w-3.5 h-3.5 text-amberOps" />
+              <span>TV Mode</span>
+            </Link>
+            <NotificationBell variant="surface" />
+          </div>
+        </div>
         <div className="px-4 py-6 sm:px-6 lg:px-8 max-w-[1320px] mx-auto safe-bottom">
           {children}
         </div>

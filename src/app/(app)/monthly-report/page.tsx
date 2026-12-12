@@ -794,19 +794,27 @@ function MonthlyReportContent() {
                     <input className="input" type="date" value={item.due_date} onChange={(e) => {
                       const n = [...actionItems]; n[i] = { ...item, due_date: e.target.value }; setActionItems(n);
                     }} />
-                    <select className="input" value={item.source || 'team_proposal'} onChange={(e) => {
-                      const n = [...actionItems]; n[i] = { ...item, source: e.target.value as ActionItemSource }; setActionItems(n);
-                    }}>
-                      <option value="team_proposal">Usulan Tim</option>
-                      <option value="meeting_decision">Keputusan Meeting</option>
-                    </select>
-                    <select className="input" value={item.status} onChange={(e) => {
-                      const n = [...actionItems]; n[i] = { ...item, status: e.target.value as ActionItemStatus }; setActionItems(n);
-                    }}>
-                      <option value="open">open</option>
-                      <option value="done">done</option>
-                      <option value="blocked">blocked</option>
-                    </select>
+                    <SearchableSelect
+                      value={item.source || 'team_proposal'}
+                      onChange={(val) => {
+                        const n = [...actionItems]; n[i] = { ...item, source: val as ActionItemSource }; setActionItems(n);
+                      }}
+                      options={[
+                        { value: 'team_proposal', label: 'Usulan Tim' },
+                        { value: 'meeting_decision', label: 'Keputusan Meeting' },
+                      ]}
+                    />
+                    <SearchableSelect
+                      value={item.status}
+                      onChange={(val) => {
+                        const n = [...actionItems]; n[i] = { ...item, status: val as ActionItemStatus }; setActionItems(n);
+                      }}
+                      options={[
+                        { value: 'open', label: 'Open' },
+                        { value: 'done', label: 'Done' },
+                        { value: 'blocked', label: 'Blocked' },
+                      ]}
+                    />
                     <button type="button" className="btn btn-ghost btn-sm" style={{ color: '#EF4444' }} onClick={() => setActionItems((p) => p.filter((_, j) => j !== i))}>✕</button>
                   </div>
                 ))}

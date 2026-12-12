@@ -863,48 +863,235 @@ export function getPaceStatus(
 
 export type ActionItemStatus = 'open' | 'done' | 'blocked';
 export type ActionItemSource = 'team_proposal' | 'meeting_decision';
+export type RootCauseTag = 'Analisis' | 'Dugaan';
+export type CarryOverDisposition = 'lanjut' | 'tunda' | 'batalkan' | 'eskalasi_h1';
+
+export const DAY_OF_WEEK_OPTIONS = [
+  { value: '1', label: 'Senin' },
+  { value: '2', label: 'Selasa' },
+  { value: '3', label: 'Rabu' },
+  { value: '4', label: 'Kamis' },
+  { value: '5', label: 'Jumat' },
+  { value: '6', label: 'Sabtu' },
+  { value: '0', label: 'Minggu' },
+] as const;
+
+export const CARRY_OVER_DISPOSITION_OPTIONS: { value: CarryOverDisposition; label: string }[] = [
+  { value: 'lanjut', label: 'Lanjut' },
+  { value: 'tunda', label: 'Tunda' },
+  { value: 'batalkan', label: 'Batalkan' },
+  { value: 'eskalasi_h1', label: 'Eskalasi H+1' },
+];
+
+export const STAFF_ROLES = ['creative', 'public_relation', 'admin_marketplace', 'rnd'] as const;
+
+export function isStaffRole(role?: string | null): boolean {
+  return Boolean(role && (STAFF_ROLES as readonly string[]).includes(role));
+}
+
+export interface RootCauseItem {
+  id: string;
+  text: string;
+  tag: RootCauseTag;
+  kpi_name?: string;
+  role?: string;
+  author_name?: string;
+  created_at?: string;
+}
+
+export interface DivisionContribution {
+  id: string;
+  role: string;
+  user_id: string;
+  user_name: string;
+  root_causes: RootCauseItem[];
+  updated_at: string;
+}
 
 export interface ActionItem {
   id: string;
   title: string;
   owner: string;
+  owner_role?: string;
   due_date: string;
+  initial_due_date?: string;
+  revised_due_date?: string;
   status: ActionItemStatus;
   source?: ActionItemSource;
+  approved_by?: string;
   kpi_name?: string;
+  root_cause_tag?: RootCauseTag | '';
+  proof_url?: string;
+  proof_name?: string;
+  is_carry_over?: boolean;
+  carry_over_action?: CarryOverDisposition | '';
   notes?: string;
 }
 
 export function createActionItem(partial?: Partial<ActionItem>): ActionItem {
+  const initialDue = String(partial?.initial_due_date || partial?.due_date || '').trim();
+  const revisedDue = String(partial?.revised_due_date || '').trim();
   return {
     id: partial?.id || `act_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     title: partial?.title || '',
     owner: partial?.owner || '',
-    due_date: partial?.due_date || '',
+    owner_role: partial?.owner_role || '',
+    due_date: initialDue || String(partial?.due_date || '').trim(),
+    initial_due_date: initialDue,
+    revised_due_date: revisedDue,
     status: partial?.status || 'open',
     source: partial?.source === 'meeting_decision' ? 'meeting_decision' : 'team_proposal',
+    approved_by: partial?.approved_by || '',
     kpi_name: partial?.kpi_name || '',
+    root_cause_tag: partial?.root_cause_tag === 'Dugaan' ? 'Dugaan' : partial?.root_cause_tag === 'Analisis' ? 'Analisis' : '',
+    proof_url: partial?.proof_url || '',
+    proof_name: partial?.proof_name || '',
+    is_carry_over: Boolean(partial?.is_carry_over),
+    carry_over_action:
+      partial?.carry_over_action && ['lanjut', 'tunda', 'batalkan', 'eskalasi_h1'].includes(partial.carry_over_action)
+        ? partial.carry_over_action
+        : '',
     notes: partial?.notes || '',
   };
 }
 
-export function normalizeActionItems(raw: unknown): ActionItem[] {
+export function getEffectiveDueDate(
+  item: Pick<ActionItem, 'due_date' | 'initial_due_date' | 'revised_due_date'>
+): string {
+  return String(item.revised_due_date || item.initial_due_date || item.due_date || '').trim();
+}
+
+export function isActionItemCarryOver(
+  item: Pick<ActionItem, 'status' | 'due_date' | 'initial_due_date' | 'revised_due_date'>,
+  todayIso = getBusinessDateISO()
+): boolean {
+  if (item.status === 'done') return false;
+  const checkDue = String(item.initial_due_date || item.due_date || item.revised_due_date || '').trim();
+  const effectiveDue = getEffectiveDueDate(item);
+  return Boolean((effectiveDue && effectiveDue < todayIso) || (checkDue && checkDue < todayIso));
+}
+
+export function validateActionItemTransition(
+  item: ActionItem,
+  todayIso = getBusinessDateISO()
+): { valid: boolean; error?: string } {
+  if (item.status === 'done' && !String(item.proof_url || '').trim()) {
+    return {
+      valid: false,
+      error: `Action "${item.title || 'tanpa judul'}": Status DONE ditolak karena Bukti Selesai (Link / Upload Foto) masih kosong.`,
+    };
+  }
+  const carryOver = item.is_carry_over || isActionItemCarryOver(item, todayIso);
+  if (carryOver && !['lanjut', 'tunda', 'batalkan', 'eskalasi_h1'].includes(String(item.carry_over_action || ''))) {
+    return {
+      valid: false,
+      error: `Action "${item.title || 'tanpa judul'}" melewati deadline (Carry-Over): wajib pilih Langkah Lanjutan (Lanjut / Tunda / Batalkan / Eskalasi H+1).`,
+    };
+  }
+  return { valid: true };
+}
+
+export function normalizeActionItems(raw: unknown, existingItems?: ActionItem[] | null): ActionItem[] {
   if (!Array.isArray(raw)) return [];
+  const existingMap = new Map<string, ActionItem>();
+  if (Array.isArray(existingItems)) {
+    for (const ex of existingItems) {
+      if (ex?.id) existingMap.set(ex.id, ex);
+    }
+  }
+  const todayIso = getBusinessDateISO();
   return raw.map((item, i) => {
     const r = (item || {}) as Record<string, unknown>;
-    const status = r.status === 'done' || r.status === 'blocked' ? r.status : 'open';
+    const id = String(r.id || `act_${i}`);
+    const prev = existingMap.get(id);
+    const status: ActionItemStatus = r.status === 'done' || r.status === 'blocked' ? r.status : 'open';
     const source: ActionItemSource = r.source === 'meeting_decision' ? 'meeting_decision' : 'team_proposal';
-    return {
-      id: String(r.id || `act_${i}`),
+    // Lock initial_due_date once saved so original deadline cannot be silently overwritten
+    const lockedInitialDue = String(
+      prev?.initial_due_date || prev?.due_date || r.initial_due_date || r.due_date || ''
+    ).trim();
+    const rawRevised = String(r.revised_due_date || '').trim();
+    const rawDue = String(r.due_date || '').trim();
+    const revisedDue =
+      rawRevised || (prev && lockedInitialDue && rawDue && rawDue !== lockedInitialDue ? rawDue : '');
+    const baseItem: ActionItem = {
+      id,
       title: String(r.title || ''),
       owner: String(r.owner || ''),
-      due_date: String(r.due_date || ''),
+      owner_role: String(r.owner_role || prev?.owner_role || ''),
+      due_date: lockedInitialDue || rawDue,
+      initial_due_date: lockedInitialDue,
+      revised_due_date: revisedDue,
       status,
       source,
+      approved_by: String(r.approved_by || prev?.approved_by || ''),
       kpi_name: String(r.kpi_name || ''),
+      root_cause_tag:
+        r.root_cause_tag === 'Dugaan'
+          ? 'Dugaan'
+          : r.root_cause_tag === 'Analisis'
+            ? 'Analisis'
+            : prev?.root_cause_tag || '',
+      proof_url: String(r.proof_url ?? prev?.proof_url ?? ''),
+      proof_name: String(r.proof_name ?? prev?.proof_name ?? ''),
+      carry_over_action: ['lanjut', 'tunda', 'batalkan', 'eskalasi_h1'].includes(String(r.carry_over_action || ''))
+        ? (String(r.carry_over_action) as CarryOverDisposition)
+        : prev?.carry_over_action || '',
       notes: String(r.notes || ''),
     };
+    baseItem.is_carry_over = Boolean(r.is_carry_over) || isActionItemCarryOver(baseItem, todayIso);
+    return baseItem;
   });
+}
+
+export function normalizeRootCauseItems(raw: unknown): RootCauseItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((entry, idx) => {
+      const r = (entry || {}) as Record<string, unknown>;
+      const text = String(r.text || '').trim();
+      const tag: RootCauseTag = r.tag === 'Dugaan' ? 'Dugaan' : 'Analisis';
+      return {
+        id: String(r.id || `rc_${idx}_${Date.now()}`),
+        text,
+        tag,
+        kpi_name: r.kpi_name ? String(r.kpi_name).trim() : '',
+        role: r.role ? String(r.role).trim() : '',
+        author_name: r.author_name ? String(r.author_name).trim() : '',
+        created_at: r.created_at ? String(r.created_at) : '',
+      };
+    })
+    .filter((it) => it.text.length > 0);
+}
+
+export function normalizeDivisionContributions(raw: unknown): DivisionContribution[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((entry, idx) => {
+      const r = (entry || {}) as Record<string, unknown>;
+      return {
+        id: String(r.id || `div_${idx}`),
+        role: String(r.role || '').trim(),
+        user_id: String(r.user_id || '').trim(),
+        user_name: String(r.user_name || '').trim(),
+        root_causes: normalizeRootCauseItems(r.root_causes),
+        updated_at: String(r.updated_at || new Date().toISOString()),
+      };
+    })
+    .filter((c) => Boolean(c.role || c.user_id));
+}
+
+export function isPrimaryGmvKpi(kpi: {
+  kpi_name?: string | null;
+  category?: string | null;
+  unit?: string | null;
+  unitType?: string | null;
+}): boolean {
+  const name = String(kpi.kpi_name || '').trim();
+  if (/konten\s*publish/i.test(name)) return false;
+  if (/^total\s*gmv/i.test(name)) return true;
+  if (kpi.category === 'auto_sum' && (kpi.unit === 'currency' || kpi.unitType === 'CURRENCY')) return true;
+  return false;
 }
 
 export interface ParsedNarrativePoints {

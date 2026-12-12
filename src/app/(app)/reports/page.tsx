@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { formatDateShort, getBusinessDateISO } from '@/lib/utils';
+import SearchableSelect from '@/components/ui/SearchableSelect';
 
 interface Report { id: string; title: string; content: string; category: string; status: string; report_date: string; submitted_by_name: string | null; submitted_by_role: string | null; brand_name: string; brand_id: string; }
 interface User { id: string; role: string; brand_id: string | null; brand_name: string | null; full_name: string; }
@@ -101,21 +102,39 @@ export default function ReportsPage() {
       {/* Filters */}
       <div style={{ display: 'flex', gap: 10, marginBottom: 20, flexWrap: 'wrap' }}>
         {isManager && brands.length > 0 && (
-          <select className="input" style={{ width: 'auto' }} value={filterBrand} onChange={e => setFilterBrand(e.target.value)}>
-            <option value="">Semua Brand</option>
-            {brands.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
-          </select>
+          <div style={{ minWidth: 180 }}>
+            <SearchableSelect
+              value={filterBrand}
+              onChange={(val) => setFilterBrand(val)}
+              allowClear
+              placeholder="Semua Brand"
+              options={[{ value: '', label: 'Semua Brand' }, ...brands.map((b) => ({ value: b.id, label: b.name }))]}
+            />
+          </div>
         )}
-        <select className="input" style={{ width: 'auto' }} value={filterCat} onChange={e => setFilterCat(e.target.value)}>
-          <option value="">Semua Kategori</option>
-          {CATEGORIES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
-        </select>
-        <select className="input" style={{ width: 'auto' }} value={filterStatus} onChange={e => setFilterStatus(e.target.value)}>
-          <option value="">Semua Status</option>
-          <option value="draft">Draft</option>
-          <option value="submitted">Submitted</option>
-          <option value="reviewed">Reviewed</option>
-        </select>
+        <div style={{ minWidth: 180 }}>
+          <SearchableSelect
+            value={filterCat}
+            onChange={(val) => setFilterCat(val)}
+            allowClear
+            placeholder="Semua Kategori"
+            options={[{ value: '', label: 'Semua Kategori' }, ...CATEGORIES]}
+          />
+        </div>
+        <div style={{ minWidth: 170 }}>
+          <SearchableSelect
+            value={filterStatus}
+            onChange={(val) => setFilterStatus(val)}
+            allowClear
+            placeholder="Semua Status"
+            options={[
+              { value: '', label: 'Semua Status' },
+              { value: 'draft', label: 'Draft' },
+              { value: 'submitted', label: 'Submitted' },
+              { value: 'reviewed', label: 'Reviewed' },
+            ]}
+          />
+        </div>
       </div>
 
       {/* Reports Table */}
@@ -170,9 +189,11 @@ export default function ReportsPage() {
               </div>
               <div>
                 <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Kategori</label>
-                <select className="input" value={form.category} onChange={e => setForm(p => ({ ...p, category: e.target.value }))}>
-                  {CATEGORIES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
-                </select>
+                <SearchableSelect
+                  value={form.category}
+                  onChange={(val) => setForm(p => ({ ...p, category: val || 'general' }))}
+                  options={CATEGORIES}
+                />
               </div>
             </div>
             <div>

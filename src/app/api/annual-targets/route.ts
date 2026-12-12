@@ -11,12 +11,17 @@ import {
   DEFAULT_MONTHLY_WEIGHTS,
   distributeAnnualToMonthly,
   distributeMonthlyToPeriods,
+  evaluateMetricScore,
   getAllPeriodsForYear,
   getBusinessNow,
   getKpiStatus,
   getMonthlyAggMode,
+  isPrimaryGmvKpi,
   parseAutoSumConfig,
   parseNum,
+  resolveMetricCategory,
+  resolveScoringDirection,
+  resolveUnitType,
   rollupMonthlyValues,
   selectAutoSumSources,
 } from '@/lib/utils';
@@ -160,8 +165,11 @@ export async function GET(req: NextRequest) {
 
   const kpiRows = kpiConfigs.map((cfg) => {
     const kpi = cfg.kpi_item;
-    const aggMode = getMonthlyAggMode(kpi.unit, kpi.name, kpi.auto_aggregation);
-    const higherIsBetter = kpi.higher_is_better !== false;
+    const metricCategory = resolveMetricCategory(kpi.metricCategory, kpi.name);
+    const higherIsBetter = kpi.higher_is_better !== false && kpi.scoringDirection !== 'LOWER_IS_BETTER';
+    const scoringDirection = resolveScoringDirection(kpi.scoringDirection, higherIsBetter, metricCategory);
+    const unitType = resolveUnitType(kpi.unit, kpi.unitType, kpi.name);
+    const aggMode = getMonthlyAggMode(kpi.unit, kpi.name, kpi.auto_aggregation, unitType);
     const savedAnnual = annualTargets.find((a) => a.kpi_item_id === kpi.id);
 
     // Fallback monthly targets from KpiWeeklyTarget if annual not explicitly configured
@@ -219,7 +227,15 @@ export async function GET(req: NextRequest) {
 
         // Live standups fallback for period
         if (kpi.category === 'auto_sum') {
-          const sumConfig = parseAutoSumConfig(kpi.platform, kpi.auto_source_role);
+          const rawConfig = parseAutoSumConfig(kpi.platform, kpi.auto_source_role);
+          const sumConfig =
+            /total\s*konten\s*publish/i.test(kpi.name) && rawConfig.formula === 'omzet' && !rawConfig.target_code
+              ? {
+                  ...rawConfig,
+                  formula: 'aggregate_target' as const,
+                  target_code: kpi.aggregateTargetCode || 'TOTAL_KONTEN_PUBLISH',
+                }
+              : rawConfig;
           const sourceConfigs = selectAutoSumSources(
             kpiConfigs.map((c) => ({
               kpi_item_id: c.kpi_item_id,
@@ -227,6 +243,7 @@ export async function GET(req: NextRequest) {
               unit: c.kpi_item.unit,
               category: c.kpi_item.category,
               auto_source_role: c.kpi_item.auto_source_role,
+              aggregateTargetCode: c.kpi_item.aggregateTargetCode,
               kpi_item: c.kpi_item,
             })),
             sumConfig
@@ -260,14 +277,24 @@ export async function GET(req: NextRequest) {
         ? rollupMonthlyValues(ytdTargetSlice.filter((v) => v > 0), 'avg')
         : ytdTargetSlice.reduce((a, b) => a + b, 0);
 
-    const ytdActual =
-      ytdActualSlice.length > 0
-        ? rollupMonthlyValues(ytdActualSlice, aggMode)
-        : 0;
+    const hasYtdActual = ytdActualSlice.length > 0;
+    const ytdActual = hasYtdActual ? rollupMonthlyValues(ytdActualSlice, aggMode) : 0;
 
-    const ytdPct = calcPct(ytdActual, ytdTarget);
-    const ytdEffectivePct = calcEffectivePct(ytdActual, ytdTarget, higherIsBetter);
-    const ytdStatus = getKpiStatus(ytdEffectivePct);
+    const ytdEval = evaluateMetricScore({
+      actual: hasYtdActual ? ytdActual : null,
+      target: ytdTarget,
+      metricCategory,
+      scoringDirection,
+    });
+
+    const ytdPct = ytdEval.pct ?? calcPct(ytdActual, ytdTarget);
+    const ytdEffectivePct = ytdEval.score ?? calcEffectivePct(ytdActual, ytdTarget, higherIsBetter);
+    const ytdStatus =
+      ytdEval.kind === 'scored'
+        ? { status: ytdEval.status, label: ytdEval.label }
+        : ytdEval.kind === 'info_only'
+          ? { status: 'info', label: ytdEval.label }
+          : getKpiStatus(ytdEffectivePct);
     const annualPct = calcPct(ytdActual, annualTarget);
     const projectedAnnual =
       aggMode === 'avg'
@@ -318,6 +345,11 @@ export async function GET(req: NextRequest) {
       kpi_name: kpi.name,
       unit: kpi.unit,
       category: kpi.category,
+      metricCategory,
+      scoringDirection,
+      unitType,
+      aggregateTargetCode: kpi.aggregateTargetCode || null,
+      score_kind: ytdEval.kind,
       agg_mode: aggMode,
       higher_is_better: higherIsBetter,
       has_saved_annual: !!savedAnnual,
@@ -344,8 +376,9 @@ export async function GET(req: NextRequest) {
 
   // Identify primary GMV KPI for executive summary cards
   const primaryKpi =
-    kpiRows.find((k) => k.category === 'auto_sum' || /^total\s*gmv/i.test(k.kpi_name)) ||
-    kpiRows.find((k) => k.unit === 'currency') ||
+    kpiRows.find((k) => isPrimaryGmvKpi(k)) ||
+    kpiRows.find((k) => k.metricCategory === 'KPI_UTAMA' && (k.unit === 'currency' || k.unitType === 'CURRENCY')) ||
+    kpiRows.find((k) => k.unit === 'currency' || k.unitType === 'CURRENCY') ||
     kpiRows[0] ||
     null;
 
@@ -360,7 +393,12 @@ export async function GET(req: NextRequest) {
     };
   });
 
-  const activeScored = kpiRows.filter((k) => k.ytd_target > 0 || k.annual_target > 0);
+  const activeScored = kpiRows.filter(
+    (k) =>
+      k.metricCategory === 'KPI_UTAMA' &&
+      k.score_kind === 'scored' &&
+      (k.ytd_target > 0 || k.annual_target > 0)
+  );
 
   return NextResponse.json({
     year,
@@ -396,12 +434,24 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
-  if (!session.user || !['owner', 'admin'].includes(session.user.role)) {
-    return NextResponse.json({ error: 'Hanya owner/admin yang dapat mengatur target tahunan' }, { status: 403 });
+  if (!session.user) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  if (!['owner', 'admin', 'brand_manager'].includes(session.user.role)) {
+    return NextResponse.json({ error: 'Hanya owner, admin, atau Brand Manager yang dapat mengatur target tahunan' }, { status: 403 });
   }
 
   const body = await req.json();
-  const brand_id = String(body.brand_id || '');
+  let brand_id = String(body.brand_id || '').trim();
+  if (session.user.role === 'brand_manager') {
+    if (!session.user.brand_id) {
+      return NextResponse.json({ error: 'Brand tidak terikat ke akun Brand Manager' }, { status: 403 });
+    }
+    if (brand_id && brand_id !== session.user.brand_id) {
+      return NextResponse.json({ error: 'Brand Manager hanya dapat mengatur target untuk brand sendiri' }, { status: 403 });
+    }
+    brand_id = session.user.brand_id;
+  }
   const year = parseInt(String(body.year || ''), 10);
   const items = Array.isArray(body.items) ? body.items : [];
   const autoCascade = Boolean(body.auto_cascade_weeks);
@@ -441,7 +491,7 @@ export async function POST(req: NextRequest) {
     const kpi = kpiMap.get(item.kpi_item_id);
     if (!kpi) continue;
 
-    const aggMode = getMonthlyAggMode(kpi.unit, kpi.name, kpi.auto_aggregation);
+    const aggMode = getMonthlyAggMode(kpi.unit, kpi.name, kpi.auto_aggregation, kpi.unitType);
     const annualVal = parseNum(item.annual_target);
     const weights = toNumArray12(item.monthly_weights, DEFAULT_MONTHLY_WEIGHTS);
     const monthlyTargets =

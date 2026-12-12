@@ -544,7 +544,11 @@ export default function MonthlyRekapWorkspace(props?: MonthlyRekapWorkspaceProps
     }
   }, [selectedBrandId, selectedMonth, quarterFilter, loadRekap]);
 
+  const userRole = user?.role || '';
   const isPrivileged = Boolean(user && ['owner', 'admin'].includes(user.role));
+  const canManageOkr = ['owner', 'admin', 'brand_manager'].includes(userRole);
+  const canManageProject = ['owner', 'admin', 'brand_manager'].includes(userRole);
+  const canUpdateProjectProgress = true;
   const isArchived = Boolean(data?.meta?.is_archived);
   const selectedYear = parseInt(selectedMonth.slice(0, 4), 10) || 2026;
 
@@ -938,13 +942,15 @@ export default function MonthlyRekapWorkspace(props?: MonthlyRekapWorkspaceProps
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
-              <Link
-                href="/monthly-report"
-                className="btn btn-secondary btn-sm text-neutral-800 dark:text-neutral-100"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                Buka Monthly Report
-              </Link>
+              {canManageOkr && (
+                <Link
+                  href="/monthly-report"
+                  className="btn btn-secondary btn-sm text-neutral-800 dark:text-neutral-100"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Buka Monthly Report
+                </Link>
+              )}
               <button
                 type="button"
                 onClick={handleExportCsv}
@@ -1036,7 +1042,7 @@ export default function MonthlyRekapWorkspace(props?: MonthlyRekapWorkspaceProps
 
           {!isPrivileged && user?.brand_name && (
             <div className="mt-2.5 text-xs text-neutral-600 dark:text-neutral-400">
-              Brand terkunci sesuai akun Brand Manager: <strong className="text-neutral-900 dark:text-neutral-200">{user.brand_name}</strong>
+              Brand terkunci sesuai akun ({ROLE_LABELS[user.role] || user.role}): <strong className="text-neutral-900 dark:text-neutral-200">{user.brand_name}</strong>
             </div>
           )}
         </div>
@@ -1547,6 +1553,15 @@ export default function MonthlyRekapWorkspace(props?: MonthlyRekapWorkspaceProps
       {/* TAB 3: OKR & PROJECT */}
       {data && activeTab === 'okr_project' && (
         <div className="space-y-6">
+          {!canManageOkr && (
+            <div className="rounded-xl px-4 py-3 border border-sky-300/70 dark:border-sky-800/70 bg-sky-50 dark:bg-sky-950/40 text-sky-900 dark:text-sky-200 text-xs sm:text-sm flex items-center gap-2.5">
+              <Info className="w-4 h-4 shrink-0" />
+              <span>
+                Mode baca — hanya Owner/Admin/BM yang dapat mengubah OKR &amp; inisiatif baru; tim dapat memperbarui status progres Project.
+              </span>
+            </div>
+          )}
+
           {/* SECTION 1: OKR KUARTALAN */}
           <div className="card !p-4 sm:!p-5 bg-white dark:bg-[#0D0D0D] border-neutral-200 dark:border-neutral-800 space-y-4">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -1568,7 +1583,7 @@ export default function MonthlyRekapWorkspace(props?: MonthlyRekapWorkspaceProps
                     searchPlaceholder="Cari kuartal..."
                   />
                 </div>
-                {!isArchived && (
+                {!isArchived && canManageOkr && (
                   <button
                     type="button"
                     onClick={() => openNewOkrModal()}
@@ -1601,7 +1616,10 @@ export default function MonthlyRekapWorkspace(props?: MonthlyRekapWorkspaceProps
                   {data.okr_project.okrs.length === 0 ? (
                     <tr>
                       <td colSpan={9} className="text-center py-8 text-neutral-500 dark:text-neutral-400">
-                        Belum ada OKR untuk filter kuartal ini. Klik <strong>+ Tambah OKR</strong> untuk membuat misi kuartalan.
+                        Belum ada OKR untuk filter kuartal ini.
+                        {!isArchived && canManageOkr && (
+                          <> Klik <strong>+ Tambah OKR</strong> untuk membuat misi kuartalan.</>
+                        )}
                       </td>
                     </tr>
                   ) : (
@@ -1663,7 +1681,7 @@ export default function MonthlyRekapWorkspace(props?: MonthlyRekapWorkspaceProps
                                 <span className="font-bold text-neutral-900 dark:text-white">
                                   {formatMetricValue(okr.effective_actual, okr.unit_type)}
                                 </span>
-                                {!okr.kpi_item_id && !isArchived && (
+                                {!okr.kpi_item_id && !isArchived && canManageOkr && (
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -1701,7 +1719,7 @@ export default function MonthlyRekapWorkspace(props?: MonthlyRekapWorkspaceProps
                             {okr.due_date || '—'}
                           </td>
                           <td className="align-top text-right whitespace-nowrap">
-                            {!isArchived && (
+                            {!isArchived && canManageOkr ? (
                               <div className="inline-flex items-center gap-1">
                                 <button
                                   type="button"
@@ -1722,6 +1740,8 @@ export default function MonthlyRekapWorkspace(props?: MonthlyRekapWorkspaceProps
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
                               </div>
+                            ) : (
+                              <span className="text-xs text-neutral-400">—</span>
                             )}
                           </td>
                         </tr>
@@ -1764,7 +1784,7 @@ export default function MonthlyRekapWorkspace(props?: MonthlyRekapWorkspaceProps
                           )}
                         </div>
                       </div>
-                      {!isArchived && (
+                      {!isArchived && canManageOkr && (
                         <button
                           type="button"
                           onClick={() => openNewOkrModal(m)}
@@ -1802,7 +1822,7 @@ export default function MonthlyRekapWorkspace(props?: MonthlyRekapWorkspaceProps
                     searchPlaceholder="Cari status..."
                   />
                 </div>
-                {!isArchived && (
+                {!isArchived && canManageProject && (
                   <button
                     type="button"
                     onClick={() => openNewProjectModal()}
@@ -1831,7 +1851,10 @@ export default function MonthlyRekapWorkspace(props?: MonthlyRekapWorkspaceProps
                   {filteredProjects.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="text-center py-8 text-neutral-500 dark:text-neutral-400">
-                        Belum ada project untuk filter status ini. Klik <strong>+ Tambah Project</strong> untuk menambahkan inisiatif baru.
+                        Belum ada project untuk filter status ini.
+                        {!isArchived && canManageProject && (
+                          <> Klik <strong>+ Tambah Project</strong> untuk menambahkan inisiatif baru.</>
+                        )}
                       </td>
                     </tr>
                   ) : (
@@ -1850,7 +1873,7 @@ export default function MonthlyRekapWorkspace(props?: MonthlyRekapWorkspaceProps
                           {proj.deliverable || '—'}
                         </td>
                         <td className="align-top">
-                          {isArchived ? (
+                          {isArchived || !canUpdateProjectProgress ? (
                             <span
                               className={cn(
                                 'badge',
@@ -1882,7 +1905,7 @@ export default function MonthlyRekapWorkspace(props?: MonthlyRekapWorkspaceProps
                           {proj.deadline || '—'}
                         </td>
                         <td className="align-top text-right whitespace-nowrap">
-                          {!isArchived && (
+                          {!isArchived && canManageProject ? (
                             <div className="inline-flex items-center gap-1">
                               <button
                                 type="button"
@@ -1903,6 +1926,8 @@ export default function MonthlyRekapWorkspace(props?: MonthlyRekapWorkspaceProps
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             </div>
+                          ) : (
+                            <span className="text-xs text-neutral-400">—</span>
                           )}
                         </td>
                       </tr>
@@ -1937,7 +1962,7 @@ export default function MonthlyRekapWorkspace(props?: MonthlyRekapWorkspaceProps
                           {m.actual !== null ? formatMetricValue(m.actual, m.unitType, m.kpi_name) : '—'}
                         </div>
                       </div>
-                      {!isArchived && (
+                      {!isArchived && canManageProject && (
                         <button
                           type="button"
                           onClick={() => openNewProjectModal(m)}
@@ -1957,7 +1982,7 @@ export default function MonthlyRekapWorkspace(props?: MonthlyRekapWorkspaceProps
       )}
 
       {/* MODAL: TAMBAH / EDIT OKR */}
-      {okrModalOpen && (
+      {okrModalOpen && canManageOkr && (
         <div
           role="dialog"
           aria-modal="true"
@@ -2141,7 +2166,7 @@ export default function MonthlyRekapWorkspace(props?: MonthlyRekapWorkspaceProps
       )}
 
       {/* MODAL: TAMBAH / EDIT PROJECT */}
-      {projectModalOpen && (
+      {projectModalOpen && canManageProject && (
         <div
           role="dialog"
           aria-modal="true"
@@ -2266,7 +2291,7 @@ export default function MonthlyRekapWorkspace(props?: MonthlyRekapWorkspaceProps
       )}
 
       {/* MODAL: KONFIRMASI HAPUS */}
-      {deleteTarget && (
+      {deleteTarget && canManageOkr && (
         <div
           role="dialog"
           aria-modal="true"

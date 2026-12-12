@@ -25,7 +25,17 @@ export async function GET(req: NextRequest) {
 
   const users = await prisma.user.findMany({
     where,
-    select: { id: true, email: true, full_name: true, role: true, brand_id: true, brand_name: true, is_active: true, created_at: true },
+    select: {
+      id: true,
+      email: true,
+      full_name: true,
+      role: true,
+      brand_id: true,
+      brand_name: true,
+      telegram_chat_id: true,
+      is_active: true,
+      created_at: true,
+    },
     orderBy: { full_name: 'asc' },
   });
 
@@ -43,6 +53,7 @@ export async function POST(req: NextRequest) {
     const email = String(data.email || '').trim().toLowerCase();
     const fullName = String(data.full_name || '').trim();
     const role = String(data.role || '').trim() as UserRole;
+    const telegramChatId = data.telegram_chat_id ? String(data.telegram_chat_id).trim() || null : null;
     const allowedRoles: UserRole[] = ['owner', 'admin', 'brand_manager', 'creative', 'public_relation', 'admin_marketplace', 'rnd'];
 
     if (!email || !fullName || !role) {
@@ -72,8 +83,17 @@ export async function POST(req: NextRequest) {
         role,
         brand_id: ['owner', 'admin'].includes(role) ? null : (data.brand_id || null),
         brand_name: ['owner', 'admin'].includes(role) ? null : (data.brand_name || null),
+        telegram_chat_id: telegramChatId,
       },
-      select: { id: true, email: true, full_name: true, role: true, brand_id: true, brand_name: true },
+      select: {
+        id: true,
+        email: true,
+        full_name: true,
+        role: true,
+        brand_id: true,
+        brand_name: true,
+        telegram_chat_id: true,
+      },
     });
 
     return NextResponse.json(user);

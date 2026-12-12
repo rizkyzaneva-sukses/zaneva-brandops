@@ -3,7 +3,7 @@ import { getIronSession } from 'iron-session';
 import { cookies } from 'next/headers';
 import { prisma } from '@/lib/prisma';
 import { sessionOptions, SessionData } from '@/lib/session';
-import { calcPct, getCurrentWeek, normalizeActionItems } from '@/lib/utils';
+import { calcPct, getCurrentWeek, isPrimaryGmvKpi, normalizeActionItems } from '@/lib/utils';
 import { computeBrandPeriodKpis } from '@/lib/kpiEngine';
 
 export async function GET() {
@@ -14,7 +14,10 @@ export async function GET() {
   }
 
   const week = getCurrentWeek();
-  const brands = await prisma.brand.findMany({ where: { status: 'active' }, orderBy: { name: 'asc' } });
+  const brands = await prisma.brand.findMany({
+    where: { status: 'active', name: { not: 'Holding' } },
+    orderBy: { name: 'asc' },
+  });
 
   const brandCards = await Promise.all(
     brands.map(async (brand) => {
@@ -36,21 +39,23 @@ export async function GET() {
 
       let gmvActual: number | null = null;
       let gmvTarget = 0;
+      let hasPrimaryGmv = false;
       let behindCount = 0;
       let achievedCount = 0;
       let totalKpis = 0;
       let scoreSum = 0;
 
       for (const kpi of kpiRes.kpis) {
-        if (kpi.target_value > 0 || kpi.actual_value !== null) {
+        if (kpi.score_kind === 'scored') {
           totalKpis += 1;
           scoreSum += kpi.effective_pct;
           if (kpi.status === 'behind' || kpi.status === 'at_risk') behindCount += 1;
           if (kpi.status === 'achieved') achievedCount += 1;
         }
-        if (kpi.category === 'auto_sum' || /^total\s*gmv/i.test(kpi.kpi_name)) {
+        if (isPrimaryGmvKpi(kpi) && (!hasPrimaryGmv || /^total\s*gmv/i.test(kpi.kpi_name))) {
           gmvActual = kpi.actual_value;
           gmvTarget = kpi.target_value;
+          hasPrimaryGmv = true;
         }
       }
 

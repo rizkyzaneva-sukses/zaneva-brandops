@@ -3,75 +3,175 @@ import { getIronSession } from 'iron-session';
 import { cookies } from 'next/headers';
 import { prisma } from '@/lib/prisma';
 import { sessionOptions, SessionData } from '@/lib/session';
-import { sendDailySummary, formatDailySummary, formatDailyPicReminder } from '@/lib/telegram';
+import {
+  sendDailySummary,
+  formatDailySummary,
+  formatDailyPicReminder,
+  resolvePrimaryBotToken,
+  sendTelegramMessage,
+} from '@/lib/telegram';
+import {
+  createInAppNotifications,
+  getMissingMorningBriefToday,
+  getWibNow,
+  type CreateNotificationInput,
+} from '@/lib/opsAlerts';
 import { format } from 'date-fns';
 import { id as idLocale } from 'date-fns/locale';
 
 type DailySprintSession = 'pagi' | 'sore';
 
-function getWibDate() {
-    const now = new Date();
-    const wibOffsetMinutes = 7 * 60;
-    return new Date(now.getTime() + (wibOffsetMinutes + now.getTimezoneOffset()) * 60000);
+function resolveSession(value: string | null | undefined, hoursWib: number): DailySprintSession {
+  if (value === 'pagi' || value === 'sore') return value;
+  return hoursWib < 12 ? 'pagi' : 'sore';
 }
 
-function resolveSession(value: string | null, wibDate: Date): DailySprintSession {
-    if (value === 'pagi' || value === 'sore') return value;
-    return wibDate.getHours() < 12 ? 'pagi' : 'sore';
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-// POST - Trigger daily standup summary to Telegram
-// Can be called by cron (with ?secret=) or manually from UI (with session)
+// POST - Trigger morning brief nudge or daily standup group summary to Telegram
 export async function POST(req: NextRequest) {
-    const { searchParams } = new URL(req.url);
-    const cronSecret = searchParams.get('secret');
+  const { searchParams } = new URL(req.url);
+  const cronSecret = searchParams.get('secret');
 
-    // Auth: cron secret OR session
-    const validCron = Boolean(process.env.CRON_SECRET && cronSecret && cronSecret === process.env.CRON_SECRET);
-    if (!validCron) {
-        const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
-        if (!session.user || !['owner', 'admin'].includes(session.user.role)) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-        }
+  const validCron = Boolean(process.env.CRON_SECRET && cronSecret && cronSecret === process.env.CRON_SECRET);
+  if (!validCron) {
+    const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
+    if (!session.user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+    if (!['owner', 'admin'].includes(session.user.role)) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+  }
+
+  const body = (await req.json().catch(() => ({}))) as { mode?: string; session?: string };
+  const modeParam = searchParams.get('mode') || body?.mode || 'group_summary';
+  const mode = modeParam === 'morning_nudge' ? 'morning_nudge' : 'group_summary';
+
+  if (mode === 'morning_nudge') {
+    const [missingData, primaryBotToken] = await Promise.all([
+      getMissingMorningBriefToday(),
+      resolvePrimaryBotToken(),
+    ]);
+
+    let dmSent = 0;
+    let dmFailed = 0;
+    let skippedNoChatId = 0;
+    const inAppEntries: CreateNotificationInput[] = [];
+
+    for (const u of missingData.missing_users) {
+      inAppEntries.push({
+        user_id: u.user_id,
+        brand_id: u.brand_id,
+        target_role: null,
+        type: 'morning_brief_nudge',
+        title: 'Pengingat Morning Brief (Sprint Pagi)',
+        message: `Halo ${u.full_name}, kamu belum submit Morning Brief hari ini (${missingData.date_str}). Yuk segera lengkapi.`,
+        link: '/standup?tab=pagi',
+        meta: { date_str: missingData.date_str, brand_name: u.brand_name },
+      });
+
+      const chatId = u.telegram_chat_id?.trim() || '';
+      if (!chatId) {
+        skippedNoChatId++;
+        continue;
+      }
+      if (!primaryBotToken) continue;
+
+      const dmText = [
+        `☀️ <b>Pengingat Morning Brief (Sprint Pagi)</b>`,
+        '',
+        `Halo <b>${escapeHtml(u.full_name)}</b> (${escapeHtml(u.brand_name)}),`,
+        `Kamu belum mengisi <b>Morning Brief / Sprint Pagi</b> hari ini (${escapeHtml(missingData.date_str)}).`,
+        '',
+        `Yuk lengkapi sekarang di ZANEVA BrandOps menu <b>Daily Sprint → Pagi</b> 🙏`,
+      ].join('\n');
+
+      const res = await sendTelegramMessage(primaryBotToken, chatId, dmText);
+      if (res.ok) dmSent++;
+      else dmFailed++;
     }
 
-    const today = getWibDate();
-    const todayStr = format(today, 'yyyy-MM-dd');
-    const dateLabel = format(today, 'EEEE, d MMMM yyyy', { locale: idLocale });
-    const session = resolveSession(searchParams.get('session'), today);
-    const configIds = searchParams.get('config_ids')?.split(',').map(id => id.trim()).filter(Boolean);
+    await createInAppNotifications(inAppEntries);
 
-    // Get all active brands
-    const brands = await prisma.brand.findMany({ where: { status: 'active' } });
-    const allUsers = await prisma.user.findMany({ where: { is_active: true } });
-
-    // Get today's standups
-    const todayStandups = await prisma.standup.findMany({
-        where: {
-            standup_date: { gte: new Date(todayStr + 'T00:00:00.000Z'), lte: new Date(todayStr + 'T23:59:59.999Z') },
-            status: 'submitted',
-        },
+    return NextResponse.json({
+      ok: true,
+      mode: 'morning_nudge',
+      date: missingData.date_str,
+      total_staff: missingData.total_staff,
+      submitted_count: missingData.submitted_count,
+      missing_count: missingData.missing_users.length,
+      dm_sent: dmSent,
+      dm_failed: dmFailed,
+      skipped_no_chat_id: skippedNoChatId,
+      bot_configured: Boolean(primaryBotToken),
     });
+  }
 
-    // Build summary data
-    const brandData = brands.map(brand => {
-        const brandUsers = allUsers.filter(u => u.brand_id === brand.id);
-        const users = brandUsers.map(u => ({
-            name: u.full_name,
-            role: u.role,
-            pagi: todayStandups.some(s => s.user_id === u.id && s.session === 'pagi'),
-            sore: todayStandups.some(s => s.user_id === u.id && s.session === 'sore'),
-        }));
-        return { name: brand.name, users };
-    }).filter(b => b.users.length > 0);
+  const wib = getWibNow();
+  const todayStr = wib.dateStr;
+  const [y, m, d] = todayStr.split('-').map(Number);
+  const dateLabel = format(new Date(Date.UTC(y, m - 1, d, 12)), 'EEEE, d MMMM yyyy', { locale: idLocale });
+  const sprintSession = resolveSession(searchParams.get('session') || body?.session, wib.hours);
+  const configIds = searchParams
+    .get('config_ids')
+    ?.split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
 
-    const message = formatDailySummary({ date: dateLabel, session, brands: brandData });
-    const result = await sendDailySummary(
-        message,
-        (picNames) => formatDailyPicReminder({ date: dateLabel, session, picNames, brands: brandData }),
-        configIds
-    );
+  const [brands, allUsers, todayStandups] = await Promise.all([
+    prisma.brand.findMany({
+      where: { status: 'active', name: { not: 'Holding' } },
+      orderBy: { name: 'asc' },
+    }),
+    prisma.user.findMany({
+      where: {
+        is_active: true,
+        role: { notIn: ['owner', 'admin'] },
+        brand_id: { not: null },
+        brand_name: { not: 'Holding' },
+      },
+      orderBy: { full_name: 'asc' },
+    }),
+    prisma.standup.findMany({
+      where: {
+        standup_date: {
+          gte: new Date(`${todayStr}T00:00:00.000Z`),
+          lte: new Date(`${todayStr}T23:59:59.999Z`),
+        },
+        status: 'submitted',
+      },
+    }),
+  ]);
 
-    const ok = result.group_sent > 0 || (result.group_sent === 0 && result.group_failed === 0);
-    return NextResponse.json({ ok, session, message_preview: message.substring(0, 200), ...result });
+  const brandData = brands
+    .map((brand) => {
+      const brandUsers = allUsers.filter((u) => u.brand_id === brand.id);
+      const users = brandUsers.map((u) => ({
+        name: u.full_name,
+        role: u.role,
+        pagi: todayStandups.some((s) => s.user_id === u.id && s.session === 'pagi'),
+        sore: todayStandups.some((s) => s.user_id === u.id && s.session === 'sore'),
+      }));
+      return { name: brand.name, users };
+    })
+    .filter((b) => b.users.length > 0);
+
+  const message = formatDailySummary({ date: dateLabel, session: sprintSession, brands: brandData });
+  const result = await sendDailySummary(
+    message,
+    (picNames) => formatDailyPicReminder({ date: dateLabel, session: sprintSession, picNames, brands: brandData }),
+    configIds
+  );
+
+  const ok = result.group_sent > 0 || (result.group_sent === 0 && result.group_failed === 0);
+  return NextResponse.json({
+    ok,
+    mode: 'group_summary',
+    session: sprintSession,
+    message_preview: message.substring(0, 200),
+    ...result,
+  });
 }

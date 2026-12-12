@@ -4,7 +4,7 @@ const nextConfig = {
   ...(process.platform !== 'win32' || process.env.NEXT_STANDALONE === '1'
     ? { output: 'standalone' }
     : {}),
-  serverExternalPackages: ['@prisma/client', 'bcryptjs', 'pptxgenjs'],
+  serverExternalPackages: ['@prisma/client', 'bcryptjs', 'pptxgenjs', 'pdf-lib'],
 };
 
 export default nextConfig;

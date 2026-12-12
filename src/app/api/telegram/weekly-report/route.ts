@@ -1,93 +1,131 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getIronSession } from 'iron-session';
 import { cookies } from 'next/headers';
-import { prisma } from '@/lib/prisma';
 import { sessionOptions, SessionData } from '@/lib/session';
-import { sendWeeklyReport, formatWeeklyPerformance } from '@/lib/telegram';
-import { calcEffectivePct, getCurrentWeek, getPreviousWeek, parseNum } from '@/lib/utils';
+import {
+  createInAppNotifications,
+  getNotificationScheduleConfig,
+  getWeeklyExecutiveSummary,
+  getWibNow,
+} from '@/lib/opsAlerts';
+import { generateWeeklySummaryPdf } from '@/lib/pdfReport';
+import { getActiveDestinations, resolvePrimaryBotToken, sendPdfToRecipients } from '@/lib/telegram';
 
-function getWibDate() {
-    const now = new Date();
-    const wibOffset = 7 * 60;
-    return new Date(now.getTime() + (wibOffset + now.getTimezoneOffset()) * 60000);
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-// POST - Trigger weekly performance report to Telegram
-// Auto-triggered every Monday at schedule_weekly time (reports the most recently completed period)
+// POST - Trigger Weekly Executive Summary PDF report to Telegram + in-app notification
 export async function POST(req: NextRequest) {
-    const { searchParams } = new URL(req.url);
-    const cronSecret = searchParams.get('secret');
-    const forceWeekLabel = searchParams.get('week_label'); // optional override
-    const configIds = searchParams.get('config_ids')?.split(',').map(id => id.trim()).filter(Boolean);
+  const { searchParams } = new URL(req.url);
+  const cronSecret = searchParams.get('secret');
+  const validCron = Boolean(process.env.CRON_SECRET && cronSecret && cronSecret === process.env.CRON_SECRET);
 
-    // Auth: cron secret OR session
-    const validCron = Boolean(process.env.CRON_SECRET && cronSecret && cronSecret === process.env.CRON_SECRET);
-    if (!validCron) {
-        const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
-        if (!session.user || !['owner', 'admin'].includes(session.user.role)) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-        }
+  if (!validCron) {
+    const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
+    if (!session.user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
+    if (!['owner', 'admin'].includes(session.user.role)) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+  }
 
-    const wibNow = getWibDate();
-    const prevWeek = getPreviousWeek(wibNow);
-    const currWeek = getCurrentWeek(wibNow);
+  const body = (await req.json().catch(() => ({}))) as { week_label?: string; config_ids?: string[] };
+  const weekLabelOverride =
+    searchParams.get('week_label')?.trim() ||
+    (typeof body?.week_label === 'string' ? body.week_label.trim() : '') ||
+    undefined;
 
-    // Resolve target period: explicit override -> previous completed period (if reports exist) -> current period
-    let weekLabel = forceWeekLabel || prevWeek.week_label;
-    let reports = await prisma.weeklyReport.findMany({
-        where: { week_label: weekLabel, status: { in: ['submitted', 'reviewed'] } },
+  const queryConfigIds = searchParams
+    .get('config_ids')
+    ?.split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
+  const bodyConfigIds = Array.isArray(body?.config_ids)
+    ? body.config_ids.map((id) => String(id).trim()).filter(Boolean)
+    : undefined;
+  const configIds = queryConfigIds?.length ? queryConfigIds : bodyConfigIds?.length ? bodyConfigIds : undefined;
+
+  const wib = getWibNow();
+  const [schedule, summary, primaryBotToken, activeDestinations] = await Promise.all([
+    getNotificationScheduleConfig(),
+    getWeeklyExecutiveSummary(weekLabelOverride),
+    resolvePrimaryBotToken(),
+    getActiveDestinations(configIds),
+  ]);
+
+  const pdfBytes = await generateWeeklySummaryPdf(summary);
+
+  const recipients: { botToken: string; chatId: string; topicId?: string | null }[] = [];
+
+  if (primaryBotToken) {
+    for (const ceo of schedule.ceo_chat_ids) {
+      recipients.push({
+        botToken: primaryBotToken,
+        chatId: ceo.chat_id,
+        topicId: null,
+      });
+    }
+  }
+
+  for (const dest of activeDestinations) {
+    recipients.push({
+      botToken: dest.bot_token,
+      chatId: dest.chat_id,
+      topicId: dest.topic_weekly || dest.topic_daily || null,
     });
+  }
 
-    if (!forceWeekLabel && reports.length === 0) {
-        const currentReports = await prisma.weeklyReport.findMany({
-            where: { week_label: currWeek.week_label, status: { in: ['submitted', 'reviewed'] } },
-        });
-        if (currentReports.length > 0) {
-            weekLabel = currWeek.week_label;
-            reports = currentReports;
-        }
-    }
+  const caption = `📊 <b>Weekly Executive Summary (${escapeHtml(summary.week_label)})</b>: ${summary.red_kpis.length} KPI merah, ${summary.carry_over_actions.length} action carry-over, dan ${summary.pending_escalations.length} eskalasi CEO — detail lengkap terlampir pada PDF.`;
+  const filename = `ZANEVA_Weekly_Summary_${wib.dateStr}.pdf`;
 
-    const brands = await prisma.brand.findMany({ where: { status: 'active' }, orderBy: { name: 'asc' } });
+  const telegram =
+    recipients.length > 0
+      ? await sendPdfToRecipients(pdfBytes, filename, caption, recipients)
+      : { sent: 0, failed: 0, errors: ['Tidak ada destinasi Telegram atau CEO chat ID yang dikonfigurasi'] };
 
-    const brandPerformance = brands.map(brand => {
-        const report = reports.find(r => r.brand_id === brand.id);
-        let kpis: { name: string; target: number; actual: number; pct: number; score: number; unit: string }[] = [];
+  await createInAppNotifications([
+    {
+      user_id: null,
+      brand_id: null,
+      target_role: 'owner',
+      type: 'weekly_exec_summary',
+      title: `Weekly Executive Summary (${summary.week_label})`,
+      message: `${summary.red_kpis.length} KPI merah, ${summary.carry_over_actions.length} action carry-over, ${summary.pending_escalations.length} eskalasi CEO siap direview.`,
+      link: '/portfolio',
+      meta: {
+        week_label: summary.week_label,
+        red_kpis_count: summary.red_kpis.length,
+        carry_over_count: summary.carry_over_actions.length,
+        escalations_count: summary.pending_escalations.length,
+      },
+    },
+    {
+      user_id: null,
+      brand_id: null,
+      target_role: 'admin',
+      type: 'weekly_exec_summary',
+      title: `Weekly Executive Summary (${summary.week_label})`,
+      message: `${summary.red_kpis.length} KPI merah, ${summary.carry_over_actions.length} action carry-over, ${summary.pending_escalations.length} eskalasi CEO siap direview.`,
+      link: '/portfolio',
+      meta: {
+        week_label: summary.week_label,
+        red_kpis_count: summary.red_kpis.length,
+        carry_over_count: summary.carry_over_actions.length,
+        escalations_count: summary.pending_escalations.length,
+      },
+    },
+  ]);
 
-        if (report && Array.isArray(report.kpis)) {
-            kpis = (report.kpis as { kpi_name: string; target: string; actual: string; pct: number; score?: number; higher_is_better?: boolean; unit: string }[]).map(k => {
-                const targetNum = parseNum(k.target);
-                const actualNum = parseNum(k.actual);
-                const higher = k.higher_is_better !== false;
-                const effective = typeof k.score === 'number' ? k.score : calcEffectivePct(actualNum, targetNum, higher);
-                return {
-                    name: k.kpi_name,
-                    target: targetNum,
-                    actual: actualNum,
-                    pct: effective,
-                    score: effective,
-                    unit: k.unit || 'number',
-                };
-            });
-        }
-
-        const overall_pct = kpis.length > 0
-            ? kpis.reduce((sum, k) => sum + k.score, 0) / kpis.length
-            : 0;
-
-        return { name: brand.name, kpis, overall_pct };
-    }).filter(b => b.kpis.length > 0);
-
-    if (brandPerformance.length === 0) {
-        return NextResponse.json({
-            ok: false,
-            error: `Belum ada weekly report yang disubmit untuk periode ${prevWeek.week_label} maupun ${currWeek.week_label}`,
-        });
-    }
-
-    const message = formatWeeklyPerformance({ week_label: weekLabel, brands: brandPerformance });
-    const result = await sendWeeklyReport(message, configIds);
-
-    return NextResponse.json({ ok: result.sent > 0, week_label: weekLabel, message_preview: message.substring(0, 200), ...result });
+  return NextResponse.json({
+    ok: true,
+    week_label: summary.week_label,
+    red_kpis_count: summary.red_kpis.length,
+    carry_over_count: summary.carry_over_actions.length,
+    escalations_count: summary.pending_escalations.length,
+    sent: telegram.sent,
+    failed: telegram.failed,
+    telegram,
+  });
 }

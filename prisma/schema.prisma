@@ -99,16 +99,17 @@ enum ProjectStatus {
 }
 
 model User {
-  id         String   @id @default(cuid())
-  email      String   @unique
-  password   String
-  full_name  String
-  role       UserRole @default(creative)
-  brand_id   String?
-  brand_name String?
-  is_active  Boolean  @default(true)
-  created_at DateTime @default(now())
-  updated_at DateTime @updatedAt
+  id               String   @id @default(cuid())
+  email            String   @unique
+  password         String
+  full_name        String
+  role             UserRole @default(creative)
+  brand_id         String?
+  brand_name       String?
+  telegram_chat_id String?
+  is_active        Boolean  @default(true)
+  created_at       DateTime @default(now())
+  updated_at       DateTime @updatedAt
 
   brand    Brand?   @relation(fields: [brand_id], references: [id])
   standups Standup[]
@@ -119,13 +120,18 @@ model User {
 }
 
 model Brand {
-  id          String      @id @default(cuid())
-  name        String
-  description String?
-  logo_url    String?
-  status      BrandStatus @default(active)
-  created_at  DateTime    @default(now())
-  updated_at  DateTime    @updatedAt
+  id                String      @id @default(cuid())
+  name              String
+  description       String?
+  logo_url          String?
+  status            BrandStatus @default(active)
+  wrm_day           Int         @default(1)
+  wrm_time          String      @default("09:00")
+  wrm_reminder_time String      @default("15:00")
+  telegram_chat_id  String?
+  telegram_topic_id String?
+  created_at        DateTime    @default(now())
+  updated_at        DateTime    @updatedAt
 
   users         User[]
   standups      Standup[]
@@ -212,8 +218,10 @@ model WeeklyReport {
   kpis             Json          @default("[]")
   highlights       String?       @db.Text
   lowlights        String?       @db.Text
-  root_cause       String?       @db.Text
-  action_plan      String?       @db.Text
+  root_cause             String?       @db.Text
+  root_cause_items       Json          @default("[]")
+  division_contributions Json          @default("[]")
+  action_plan            String?       @db.Text
   eskalasi         String?       @db.Text
   action_items     Json          @default("[]")
   status           ReportStatus  @default(draft)
@@ -463,4 +471,50 @@ model ProjectEntry {
 
   @@index([brand_id, year])
   @@index([brand_id, status])
+}
+
+model NotificationScheduleConfig {
+  id                     String   @id @default("default")
+  morning_brief_enabled  Boolean  @default(true)
+  morning_brief_time     String   @default("09:30")
+  morning_brief_days     String   @default("1,2,3,4,5,6")
+  midweek_pace_enabled   Boolean  @default(true)
+  midweek_pace_day       Int      @default(4)
+  midweek_pace_time      String   @default("13:00")
+  midweek_pace_threshold Float    @default(66.7)
+  wrm_h1_reminder_enabled Boolean @default(true)
+  weekly_summary_enabled Boolean  @default(true)
+  weekly_summary_day     Int      @default(1)
+  weekly_summary_time    String   @default("08:00")
+  ceo_chat_ids           Json     @default("[]")
+  updated_by             String?
+  updated_at             DateTime @updatedAt
+}
+
+model InAppNotification {
+  id          String   @id @default(cuid())
+  user_id     String?
+  brand_id    String?
+  target_role String?
+  type        String
+  title       String
+  message     String   @db.Text
+  link        String?
+  is_read     Boolean  @default(false)
+  meta        Json     @default("{}")
+  created_at  DateTime @default(now())
+
+  @@index([user_id, is_read, created_at])
+  @@index([brand_id, created_at])
+}
+
+model UploadedProof {
+  id               String   @id @default(cuid())
+  filename         String
+  mime_type        String
+  size_bytes       Int
+  data             Bytes
+  uploaded_by_id   String?
+  uploaded_by_name String?
+  created_at       DateTime @default(now())
 }
