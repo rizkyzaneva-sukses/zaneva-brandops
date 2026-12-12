@@ -534,3 +534,35 @@ model AiCopilotConfig {
   updated_by     String?
   updated_at     DateTime @updatedAt
 }
+
+enum RevisionRequestStatus {
+  OPEN
+  IN_PROGRESS
+  DONE
+  REJECTED
+}
+
+model RevisionRequest {
+  id                String                @id @default(cuid())
+  title             String
+  description       String                @default("") @db.Text
+  page_path         String?
+  priority          String                @default("normal")
+  status            RevisionRequestStatus @default(OPEN)
+  screenshots       Json                  @default("[]")
+  requested_by_id   String
+  requested_by_name String
+  requested_by_role String
+  brand_id          String?
+  brand_name        String?
+  is_checked        Boolean               @default(false)
+  it_notes          String?               @db.Text
+  resolved_by_id    String?
+  resolved_by_name  String?
+  resolved_at       DateTime?
+  created_at        DateTime              @default(now())
+  updated_at        DateTime              @updatedAt
+
+  @@index([status, created_at])
+  @@index([requested_by_id, created_at])
+}

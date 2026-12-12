@@ -26,6 +26,7 @@ import {
   Trophy,
   Tv,
   Users,
+  Wrench,
   X,
   Zap,
 } from 'lucide-react';
@@ -33,6 +34,7 @@ import { SessionUser } from '@/lib/session';
 import { ROLE_LABELS, canAccess, formatDateID, getBusinessNow } from '@/lib/utils';
 import { useTheme } from './ThemeProvider';
 import NotificationBell from './NotificationBell';
+import QuickRevisionModal from '@/components/revision/QuickRevisionModal';
 
 type NavSection = 'UTAMA' | 'HARIAN' | 'KPI_TARGET' | 'LAPORAN' | 'SISTEM';
 
@@ -69,6 +71,7 @@ const NAV_ITEMS: NavItem[] = [
   { path: '/monthly-report', label: 'Monthly Report', icon: BarChart3, roles: ['owner', 'admin', 'brand_manager'], section: 'LAPORAN' },
   { path: '/portfolio', label: 'Portfolio', icon: Building2, roles: ['owner', 'admin'], section: 'LAPORAN' },
   { path: '/individual-report', label: 'Laporan Kinerja', icon: Users, roles: ['owner', 'admin', 'brand_manager'], section: 'LAPORAN' },
+  { path: '/request-revisi', label: 'Request Revisi', icon: Wrench, roles: ['all'], section: 'SISTEM' },
   { path: '/guide', label: 'Panduan', icon: BookOpen, roles: ['all'], section: 'SISTEM' },
   { path: '/pengaturan', label: 'Pengaturan', icon: Settings, roles: ['owner', 'admin', 'brand_manager'], section: 'SISTEM' },
   { path: '/pengaturan-notifikasi', label: 'Notifikasi & Jadwal', icon: BellRing, roles: ['owner', 'admin'], section: 'SISTEM' },
@@ -91,6 +94,7 @@ export default function AppShell({ user, children }: { user: SessionUser; childr
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [todayText, setTodayText] = useState('');
+  const [showRevisionModal, setShowRevisionModal] = useState(false);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [pwForm, setPwForm] = useState({ current_password: '', new_password: '', confirm_password: '' });
   const [pwError, setPwError] = useState('');
@@ -314,6 +318,15 @@ export default function AppShell({ user, children }: { user: SessionUser; childr
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowRevisionModal(true)}
+            aria-label="Request Revisi Cepat"
+            title="Request Revisi Cepat (Ctrl+V Screenshot)"
+            className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg bg-[#d7af7c]/20 text-[#e6c495] border border-[#d7af7c]/40 active:bg-[#d7af7c]/30 transition-colors"
+          >
+            <Wrench className="w-4 h-4" />
+          </button>
           <NotificationBell variant="dark-header" />
           <button
             type="button"
@@ -363,6 +376,15 @@ export default function AppShell({ user, children }: { user: SessionUser; childr
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowRevisionModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-[#7A5223]/40 dark:border-[#D7AF7C]/45 bg-[#F7F0E5] dark:bg-[#2A2216] hover:bg-[#EFE2CE] dark:hover:bg-[#3A2E1D] text-[#7A5223] dark:text-[#E6C495] transition-colors cursor-pointer"
+              title="Kirim Request Revisi cepat (bisa langsung Ctrl+V screenshot)"
+            >
+              <Wrench className="w-3.5 h-3.5" />
+              <span>Request Revisi</span>
+            </button>
             <Link
               href="/tv-mode"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-line bg-canvas hover:border-[#7A5223] dark:hover:border-[#D7AF7C] text-ink transition-colors"
@@ -378,6 +400,14 @@ export default function AppShell({ user, children }: { user: SessionUser; childr
           {children}
         </div>
       </main>
+
+      {/* Quick Request Revisi Modal (Ctrl+V Screenshot dari halaman mana saja) */}
+      <QuickRevisionModal
+        open={showRevisionModal}
+        onClose={() => setShowRevisionModal(false)}
+        user={user}
+        currentPath={pathname || '/dashboard'}
+      />
 
       {/* Change Password Modal */}
       {showPasswordModal && (

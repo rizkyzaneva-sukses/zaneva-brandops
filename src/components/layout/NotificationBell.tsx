@@ -69,6 +69,13 @@ function getCategoryMeta(type: string): { label: string; badgeClass: string } {
         'bg-red-100 text-red-900 border-red-300 dark:bg-red-950/70 dark:text-red-300 dark:border-red-700/50',
     };
   }
+  if (norm.includes('revision')) {
+    return {
+      label: 'Request Revisi',
+      badgeClass:
+        'bg-[#F7F0E5] text-[#7A5223] border-[#7A5223]/30 dark:bg-[#2A2216] dark:text-[#D7AF7C] dark:border-[#D7AF7C]/40',
+    };
+  }
   return {
     label: type ? type.replace(/[_-]+/g, ' ') : 'Notifikasi',
     badgeClass:
