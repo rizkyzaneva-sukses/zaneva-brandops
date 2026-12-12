@@ -1,15 +1,20 @@
 import { prisma } from '@/lib/prisma';
 import {
   aggregateKpi,
-  calcEffectivePct,
   calcPct,
+  evaluateMetricScore,
   getBusinessDateISO,
   getCurrentWeek,
-  getKpiStatus,
   getPaceStatus,
   parseAutoSumConfig,
   parseNum,
+  resolveMetricCategory,
+  resolveScoringDirection,
+  resolveUnitType,
   selectAutoSumSources,
+  type MetricCategoryType,
+  type ScoringDirectionType,
+  type UnitTypeValue,
 } from '@/lib/utils';
 import { ensureOmzetLainnyaFix } from '@/lib/omzetLainnyaFix';
 
@@ -32,10 +37,16 @@ export interface ComputedKpiRow {
   unit: string;
   category: string;
   auto_aggregation: string;
+  metricCategory: MetricCategoryType;
+  scoringDirection: ScoringDirectionType;
+  unitType: UnitTypeValue;
+  aggregateTargetCode: string | null;
   target_value: number;
   actual_value: number | null;
   pct: number;
   effective_pct: number;
+  score_kind: 'info_only' | 'no_target' | 'no_data' | 'scored';
+  score_label: string;
   higher_is_better: boolean;
   status: string;
   status_label: string;
@@ -157,6 +168,7 @@ export async function computeBrandPeriodKpis(params: {
               unit: c.kpi_item.unit,
               category: c.kpi_item.category,
               auto_source_role: c.kpi_item.auto_source_role,
+              aggregateTargetCode: c.kpi_item.aggregateTargetCode,
               kpi_item: c.kpi_item,
             })),
           sumConfig
@@ -172,14 +184,25 @@ export async function computeBrandPeriodKpis(params: {
       }
     }
 
-    const pct = calcPct(actualValue || 0, targetValue);
-    const higherIsBetter = kpi.higher_is_better !== false;
-    const effectivePct = calcEffectivePct(actualValue || 0, targetValue, higherIsBetter);
-    const statusInfo = getKpiStatus(effectivePct);
+    const metricCategory = resolveMetricCategory(kpi.metricCategory, kpi.name);
+    const higherIsBetter = kpi.higher_is_better !== false && kpi.scoringDirection !== 'LOWER_IS_BETTER';
+    const scoringDirection = resolveScoringDirection(kpi.scoringDirection, higherIsBetter, metricCategory);
+    const unitType = resolveUnitType(kpi.unit, kpi.unitType, kpi.name);
 
-    const pace = day
-      ? { expected_pct: 0, actual_pct: pct, required_daily: 0, pace_status: 'n_a' as const, pace_label: '—' }
-      : getPaceStatus(actualValue || 0, targetValue, daysElapsed, totalDays, higherIsBetter);
+    const evalRes = evaluateMetricScore({
+      actual: actualValue,
+      target: targetValue,
+      metricCategory,
+      scoringDirection,
+    });
+
+    const pct = evalRes.pct ?? calcPct(actualValue || 0, targetValue);
+    const effectivePct = evalRes.score ?? 0;
+
+    const pace =
+      day || metricCategory === 'INFO_ONLY' || metricCategory === 'DAILY_ACTIVITY' || targetValue <= 0
+        ? { expected_pct: 0, actual_pct: pct, required_daily: 0, pace_status: 'n_a' as const, pace_label: '—' }
+        : getPaceStatus(actualValue || 0, targetValue, daysElapsed, totalDays, higherIsBetter);
 
     return {
       kpi_item_id: kpi.id,
@@ -187,13 +210,19 @@ export async function computeBrandPeriodKpis(params: {
       unit: kpi.unit,
       category: kpi.category,
       auto_aggregation: kpi.auto_aggregation,
+      metricCategory,
+      scoringDirection,
+      unitType,
+      aggregateTargetCode: kpi.aggregateTargetCode || null,
       target_value: targetValue,
       actual_value: actualValue,
       pct,
       effective_pct: effectivePct,
+      score_kind: evalRes.kind,
+      score_label: evalRes.label,
       higher_is_better: higherIsBetter,
-      status: statusInfo.status,
-      status_label: statusInfo.label,
+      status: evalRes.status,
+      status_label: evalRes.label,
       is_from_weekly_report: isFromWeeklyReport,
       pace_status: pace.pace_status,
       pace_label: pace.pace_label,

@@ -1,13 +1,144 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { ROLE_LABELS, ROLE_CLASS } from '@/lib/utils';
+import {
+  ROLE_LABELS,
+  ROLE_CLASS,
+  parseAutoSumConfig,
+  resolveMetricCategory,
+  resolveScoringDirection,
+  resolveUnitType,
+  type AutoSumFormula,
+  type MetricCategoryType,
+  type ScoringDirectionType,
+  type UnitTypeValue,
+} from '@/lib/utils';
+import SearchableSelect from '@/components/ui/SearchableSelect';
 import { DEFAULT_ACTIVE_DAYS, DEFAULT_DAILY_SCHEDULE, parseActiveDays, parseDailySchedule, serializeActiveDays, serializeDailySchedule } from '@/lib/telegramSchedule';
 import StandupQuestionsEditor from '@/components/settings/StandupQuestionsEditor';
 
 interface Brand { id: string; name: string; description: string; status: string; }
 interface User { id: string; email: string; full_name: string; role: string; brand_id: string | null; brand_name: string | null; is_active: boolean; }
-interface KpiConfig { kpi_item_id: string; kpi_name: string; is_enabled: boolean; kpi_item: { unit: string; category: string; description: string | null; auto_source_role?: string | null; order_num: number; higher_is_better?: boolean }; }
+interface KpiConfig {
+  kpi_item_id: string;
+  kpi_name: string;
+  is_enabled: boolean;
+  kpi_item: {
+    unit: string;
+    category: string;
+    description: string | null;
+    auto_source_role?: string | null;
+    platform?: string | null;
+    order_num: number;
+    higher_is_better?: boolean;
+    metricCategory?: string | null;
+    scoringDirection?: string | null;
+    unitType?: string | null;
+    aggregateTargetCode?: string | null;
+  };
+}
+interface KpiFormState {
+  name: string;
+  category: string;
+  unit: string;
+  description: string;
+  auto_source_role: string;
+  auto_sum_formula: AutoSumFormula;
+  auto_sum_kpi_names: string;
+  auto_sum_target_code: string;
+  higher_is_better: boolean;
+  metricCategory: MetricCategoryType;
+  scoringDirection: ScoringDirectionType;
+  unitType: UnitTypeValue;
+  aggregateTargetCode: string;
+}
+
+const DEFAULT_KPI_FORM: KpiFormState = {
+  name: '',
+  category: 'manual',
+  unit: 'currency',
+  description: '',
+  auto_source_role: '',
+  auto_sum_formula: 'omzet',
+  auto_sum_kpi_names: '',
+  auto_sum_target_code: 'TOTAL_KONTEN_PUBLISH',
+  higher_is_better: true,
+  metricCategory: 'KPI_UTAMA',
+  scoringDirection: 'HIGHER_IS_BETTER',
+  unitType: 'CURRENCY',
+  aggregateTargetCode: '',
+};
+
+const METRIC_CATEGORY_OPTIONS: { value: MetricCategoryType; label: string; subtitle: string }[] = [
+  { value: 'KPI_UTAMA', label: 'KPI Utama', subtitle: 'Masuk scorecard & dihitung dalam overall score' },
+  { value: 'DAILY_ACTIVITY', label: 'Daily Activity', subtitle: 'Log aktivitas harian tim (upload konten, live, follow-up)' },
+  { value: 'OKR', label: 'OKR', subtitle: 'Objective & Key Result kuartalan' },
+  { value: 'PROJECT', label: 'Project', subtitle: 'Deliverable project / inisiatif strategis' },
+  { value: 'INFO_ONLY', label: 'Info Referensi', subtitle: 'Ditampilkan sebagai konteks tanpa skor (mis. Spend Iklan)' },
+];
+
+const LAYER_FILTER_OPTIONS: { value: 'ALL' | MetricCategoryType; label: string }[] = [
+  { value: 'ALL', label: 'Semua Layer' },
+  { value: 'KPI_UTAMA', label: 'KPI Utama' },
+  { value: 'DAILY_ACTIVITY', label: 'Daily Activity' },
+  { value: 'OKR', label: 'OKR' },
+  { value: 'PROJECT', label: 'Project' },
+  { value: 'INFO_ONLY', label: 'Info Referensi' },
+];
+
+const SCORING_DIRECTION_OPTIONS: { value: ScoringDirectionType; label: string }[] = [
+  { value: 'HIGHER_IS_BETTER', label: '↑ Semakin tinggi semakin baik (Omzet, ROAS, Order)' },
+  { value: 'LOWER_IS_BETTER', label: '↓ Semakin rendah semakin baik (ACOS, Retur, Komplain)' },
+  { value: 'NO_SCORE', label: 'ℹ️ Tanpa Skor / Info & Aktivitas' },
+];
+
+const UNIT_TYPE_OPTIONS: { value: UnitTypeValue; label: string }[] = [
+  { value: 'CURRENCY', label: 'CURRENCY — Rupiah (Rp, tanpa desimal)' },
+  { value: 'INTEGER', label: 'INTEGER — Angka Bulat (Order, Upload, Follow-up)' },
+  { value: 'PERCENT', label: 'PERCENT — Persentase (%, 1 desimal)' },
+  { value: 'DECIMAL', label: 'DECIMAL — Desimal (ROAS x, Rating)' },
+];
+
+const AUTO_SUM_FORMULA_OPTIONS: { value: AutoSumFormula; label: string }[] = [
+  { value: 'omzet', label: 'Semua Omzet/Omset (currency) — default Total GMV' },
+  { value: 'all_currency', label: 'Semua KPI Auto Daily Log bersatuan Currency' },
+  { value: 'all_number', label: 'Semua KPI Auto Daily Log bersatuan Number' },
+  { value: 'by_role', label: 'Semua KPI Auto Daily Log dari Role tertentu' },
+  { value: 'custom', label: 'Pilih KPI spesifik (custom)' },
+  { value: 'aggregate_target', label: 'Agregasi KPI berdasarkan Kode Target (mis. TOTAL_KONTEN_PUBLISH)' },
+];
+
+function unitFromUnitType(unitType: UnitTypeValue): string {
+  if (unitType === 'CURRENCY') return 'currency';
+  if (unitType === 'PERCENT') return 'percent';
+  return 'number';
+}
+
+function getLayerBadgeMeta(cat: MetricCategoryType): { label: string; className: string } {
+  if (cat === 'KPI_UTAMA') {
+    return { label: 'KPI Utama', className: 'bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800' };
+  }
+  if (cat === 'DAILY_ACTIVITY') {
+    return { label: 'Daily Activity', className: 'bg-sky-50 text-sky-800 border-sky-300 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800' };
+  }
+  if (cat === 'OKR') {
+    return { label: 'OKR', className: 'bg-purple-50 text-purple-800 border-purple-300 dark:bg-purple-950/50 dark:text-purple-300 dark:border-purple-800' };
+  }
+  if (cat === 'PROJECT') {
+    return { label: 'Project', className: 'bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800' };
+  }
+  return { label: 'Info Referensi', className: 'bg-slate-100 text-slate-700 border-slate-300 dark:bg-neutral-800 dark:text-neutral-300 dark:border-neutral-700' };
+}
+
+function getDirectionBadgeMeta(dir: ScoringDirectionType): { label: string; className: string } {
+  if (dir === 'LOWER_IS_BETTER') {
+    return { label: '↓ Lower Better', className: 'bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800' };
+  }
+  if (dir === 'NO_SCORE') {
+    return { label: 'No Score', className: 'bg-slate-100 text-slate-600 border-slate-300 dark:bg-neutral-800 dark:text-neutral-400 dark:border-neutral-700' };
+  }
+  return { label: '↑ Higher Better', className: 'bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800' };
+}
 interface ImportSummary {
   source_file: string;
   imported_user_emails: string[];
@@ -66,6 +197,7 @@ export default function PengaturanPage() {
   const [users, setUsers] = useState<User[]>([]);
   const [kpiConfigs, setKpiConfigs] = useState<KpiConfig[]>([]);
   const [selectedBrandForKpi, setSelectedBrandForKpi] = useState('');
+  const [kpiLayerFilter, setKpiLayerFilter] = useState<'ALL' | MetricCategoryType>('ALL');
   const [toast, setToast] = useState('');
   const [showBrandModal, setShowBrandModal] = useState(false);
   const [showUserModal, setShowUserModal] = useState(false);
@@ -73,12 +205,14 @@ export default function PengaturanPage() {
   const [brandForm, setBrandForm] = useState({ name: '', description: '', status: 'active' });
   const [userForm, setUserForm] = useState({ email: '', full_name: '', role: 'creative', brand_id: '', password: 'zaneva123' });
   const [editUserForm, setEditUserForm] = useState({ id: '', full_name: '' });
-  const [kpiForm, setKpiForm] = useState<{ name: string; category: string; unit: string; description: string; auto_source_role: string; auto_sum_formula?: string; auto_sum_kpi_names?: string; higher_is_better: boolean }>({ name: '', category: 'manual', unit: 'currency', description: '', auto_source_role: '', auto_sum_formula: 'omzet', auto_sum_kpi_names: '', higher_is_better: true });
+  const [kpiForm, setKpiForm] = useState<KpiFormState>(DEFAULT_KPI_FORM);
   const [editKpiId, setEditKpiId] = useState<string | null>(null);
   const [showKpiModal, setShowKpiModal] = useState(false);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
+  const [migratingLayers, setMigratingLayers] = useState(false);
+  const [layerMigrationResult, setLayerMigrationResult] = useState<Record<string, unknown> | null>(null);
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importSummary, setImportSummary] = useState<ImportSummary | null>(null);
   const [importing, setImporting] = useState(false);
@@ -222,16 +356,22 @@ export default function PengaturanPage() {
   async function handleSaveKpi() {
     setSaving(true);
     const isEdit = !!editKpiId;
+    const derivedUnit = unitFromUnitType(kpiForm.unitType);
     const payload = {
       ...(isEdit ? { id: editKpiId } : {}),
       name: kpiForm.name,
       category: kpiForm.category,
-      unit: kpiForm.unit,
+      unit: derivedUnit,
       description: kpiForm.description,
       auto_source_role: kpiForm.auto_source_role,
       auto_sum_formula: kpiForm.auto_sum_formula,
       auto_sum_kpi_names: kpiForm.auto_sum_kpi_names,
-      higher_is_better: kpiForm.higher_is_better,
+      auto_sum_target_code: kpiForm.auto_sum_target_code.trim().toUpperCase(),
+      higher_is_better: kpiForm.scoringDirection !== 'LOWER_IS_BETTER',
+      metricCategory: kpiForm.metricCategory,
+      scoringDirection: kpiForm.scoringDirection,
+      unitType: kpiForm.unitType,
+      aggregateTargetCode: kpiForm.aggregateTargetCode.trim().toUpperCase() || null,
     };
     const res = await fetch('/api/kpi-monitor/items', {
       method: isEdit ? 'PUT' : 'POST',
@@ -241,7 +381,7 @@ export default function PengaturanPage() {
     setSaving(false);
     if (res.ok) {
       showToast(`✅ Master KPI berhasil ${isEdit ? 'diperbarui' : 'ditambahkan'}`);
-      setKpiForm({ name: '', category: 'manual', unit: 'currency', description: '', auto_source_role: '', auto_sum_formula: 'omzet', auto_sum_kpi_names: '', higher_is_better: true });
+      setKpiForm(DEFAULT_KPI_FORM);
       setEditKpiId(null);
       setShowKpiModal(false);
       // Refresh current brand KPI configs if a brand is selected so it auto-syncs
@@ -256,16 +396,59 @@ export default function PengaturanPage() {
   }
 
   function openEditKpiModal(c: KpiConfig) {
+    const parsedSum = parseAutoSumConfig(c.kpi_item.platform, c.kpi_item.auto_source_role);
+    const metricCategory = resolveMetricCategory(c.kpi_item.metricCategory, c.kpi_name);
+    const higherIsBetter = c.kpi_item.higher_is_better !== false && c.kpi_item.scoringDirection !== 'LOWER_IS_BETTER';
+    const scoringDirection = resolveScoringDirection(c.kpi_item.scoringDirection, higherIsBetter, metricCategory);
+    const unitType = resolveUnitType(c.kpi_item.unit, c.kpi_item.unitType, c.kpi_name);
+
     setEditKpiId(c.kpi_item_id);
     setKpiForm({
       name: c.kpi_name,
       category: c.kpi_item.category,
-      unit: c.kpi_item.unit,
+      unit: unitFromUnitType(unitType),
       description: c.kpi_item.description || '',
       auto_source_role: c.kpi_item.auto_source_role || '',
-      higher_is_better: c.kpi_item.higher_is_better !== false,
+      auto_sum_formula: parsedSum.formula,
+      auto_sum_kpi_names: parsedSum.kpi_names || '',
+      auto_sum_target_code: parsedSum.target_code || 'TOTAL_KONTEN_PUBLISH',
+      higher_is_better: higherIsBetter,
+      metricCategory,
+      scoringDirection,
+      unitType,
+      aggregateTargetCode: c.kpi_item.aggregateTargetCode || '',
     });
     setShowKpiModal(true);
+  }
+
+  async function handleMigrateKpiLayers() {
+    if (
+      !confirm(
+        'Jalankan Klasifikasi 3-Layer KPI & Gabung Duplikat?\n\nProses ini akan mengelompokkan KPI ke Layer (KPI Utama, Daily Activity, Info Referensi), mengatur UnitType/ScoringDirection, serta menggabungkan duplikat secara aman tanpa menghapus histori standup atau laporan.'
+      )
+    ) {
+      return;
+    }
+    setMigratingLayers(true);
+    setLayerMigrationResult(null);
+    try {
+      const res = await fetch('/api/admin/migrate-kpi-layers', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setLayerMigrationResult(data);
+        showToast(`✅ ${data.message || 'Klasifikasi 3-Layer KPI selesai!'}`);
+        if (selectedBrandForKpi) {
+          fetch(`/api/kpi-monitor/items?brand_id=${selectedBrandForKpi}`)
+            .then(r => r.json()).then(setKpiConfigs).catch(() => {});
+        }
+      } else {
+        showToast(`❌ ${data.error || 'Gagal menjalankan klasifikasi KPI'}`);
+      }
+    } catch {
+      showToast('❌ Koneksi bermasalah saat menjalankan klasifikasi KPI');
+    } finally {
+      setMigratingLayers(false);
+    }
   }
 
   async function handleDeleteKpi(kpiItemId: string, kpiName: string) {
@@ -791,87 +974,172 @@ export default function PengaturanPage() {
       )}
 
       {/* KPI CONFIG TAB */}
-      {activeTab === 'KPI Config' && (
+      {activeTab === 'KPI Config' && (() => {
+        const visibleKpiConfigs = kpiConfigs.filter((c) => {
+          if (kpiLayerFilter === 'ALL') return true;
+          return resolveMetricCategory(c.kpi_item.metricCategory, c.kpi_name) === kpiLayerFilter;
+        });
+
+        return (
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-              <div>
+          <div className="flex flex-wrap items-end justify-between gap-3 mb-5">
+            <div className="flex flex-wrap items-end gap-3 w-full md:w-auto">
+              <div className="w-full sm:w-60">
                 <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Pilih Brand untuk Konfigurasi KPI</label>
-                <select className="input" style={{ width: 'auto' }} value={selectedBrandForKpi} onChange={e => setSelectedBrandForKpi(e.target.value)}>
-                  <option value="">— Pilih brand —</option>
-                  {brands.filter(b => b.status === 'active').map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
-                </select>
+                <SearchableSelect
+                  options={brands.filter(b => b.status === 'active').map(b => ({ value: b.id, label: b.name }))}
+                  value={selectedBrandForKpi}
+                  onChange={setSelectedBrandForKpi}
+                  placeholder="— Pilih brand —"
+                  searchPlaceholder="Cari brand..."
+                  allowClear={true}
+                />
+              </div>
+              <div className="w-full sm:w-52">
+                <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Filter Layer KPI</label>
+                <SearchableSelect
+                  options={LAYER_FILTER_OPTIONS}
+                  value={kpiLayerFilter}
+                  onChange={(val) => setKpiLayerFilter((val as 'ALL' | MetricCategoryType) || 'ALL')}
+                  placeholder="Semua Layer"
+                  searchPlaceholder="Cari layer..."
+                />
               </div>
             </div>
-            <button className="btn btn-primary" onClick={() => { setEditKpiId(null); setKpiForm({ name: '', category: 'manual', unit: 'currency', description: '', auto_source_role: '', auto_sum_formula: 'omzet', auto_sum_kpi_names: '', higher_is_better: true }); setShowKpiModal(true); }}>+ Tambah Master KPI</button>
+            <button className="btn btn-primary" onClick={() => { setEditKpiId(null); setKpiForm(DEFAULT_KPI_FORM); setShowKpiModal(true); }}>+ Tambah Master KPI</button>
           </div>
 
           {selectedBrandForKpi && (
             <div className="card">
-              <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 16 }}>Toggle KPI yang ingin dimonitor untuk brand ini. Drag atau gunakan tombol ↑↓ untuk mengatur urutan tampilan KPI.</p>
-              <table className="table">
-                <thead><tr><th style={{ width: 60 }}>Urutan</th><th>KPI</th><th>Unit</th><th>Tipe</th><th>Aktif</th><th>Aksi</th></tr></thead>
-                <tbody>
-                  {kpiConfigs.map((c, idx) => (
-                    <tr
-                      key={c.kpi_item_id}
-                      draggable
-                      onDragStart={() => handleDragStart(idx)}
-                      onDragOver={(e) => handleDragOver(e, idx)}
-                      onDragEnd={handleDragEnd}
-                      style={{
-                        cursor: 'grab',
-                        opacity: dragIdx === idx ? 0.5 : 1,
-                        background: dragOverIdx === idx ? 'rgba(212,175,55,0.1)' : undefined,
-                        borderLeft: dragOverIdx === idx ? '3px solid var(--gold)' : '3px solid transparent',
-                        transition: 'background 0.15s, border-left 0.15s',
-                      }}
-                    >
-                      <td style={{ textAlign: 'center' }}>
-                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
-                          <button
-                            onClick={() => handleMoveKpi(idx, idx - 1)}
-                            disabled={idx === 0}
-                            style={{ background: 'none', border: 'none', cursor: idx === 0 ? 'not-allowed' : 'pointer', color: idx === 0 ? 'var(--border)' : 'var(--text-secondary)', fontSize: 14, padding: '2px 6px', borderRadius: 4, lineHeight: 1 }}
-                            title="Pindah ke atas"
-                          >▲</button>
-                          <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, userSelect: 'none' }}>☰</span>
-                          <button
-                            onClick={() => handleMoveKpi(idx, idx + 1)}
-                            disabled={idx === kpiConfigs.length - 1}
-                            style={{ background: 'none', border: 'none', cursor: idx === kpiConfigs.length - 1 ? 'not-allowed' : 'pointer', color: idx === kpiConfigs.length - 1 ? 'var(--border)' : 'var(--text-secondary)', fontSize: 14, padding: '2px 6px', borderRadius: 4, lineHeight: 1 }}
-                            title="Pindah ke bawah"
-                          >▼</button>
-                        </div>
-                      </td>
-                      <td>
-                        <div style={{ fontWeight: 500 }}>{c.kpi_name}</div>
-                        {c.kpi_item.description && <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{c.kpi_item.description}</div>}
-                      </td>
-                      <td style={{ fontSize: 12, color: 'var(--text-muted)', textTransform: 'capitalize' }}>{c.kpi_item.unit}</td>
-                      <td style={{ fontSize: 12, color: 'var(--text-muted)', textTransform: 'capitalize' }}>{c.kpi_item.category.replace('_', ' ')}</td>
-                      <td>
-                        <button
-                          onClick={() => handleToggleKpi(c.kpi_item_id, c.is_enabled)}
+              <div className="flex items-center justify-between flex-wrap gap-2 mb-4">
+                <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  Toggle KPI yang ingin dimonitor untuk brand ini. Drag atau gunakan tombol ↑↓ untuk mengatur urutan tampilan KPI.
+                </p>
+                <span className="text-xs text-slate-500 dark:text-neutral-400">
+                  {visibleKpiConfigs.length} dari {kpiConfigs.length} KPI
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="table" style={{ minWidth: 820 }}>
+                  <thead>
+                    <tr>
+                      <th style={{ width: 60 }}>Urutan</th>
+                      <th>KPI &amp; Role</th>
+                      <th>Layer</th>
+                      <th>Unit &amp; Arah Skor</th>
+                      <th>Sumber &amp; Kode Agregasi</th>
+                      <th>Aktif</th>
+                      <th>Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleKpiConfigs.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 28 }}>
+                          Tidak ada KPI untuk layer yang dipilih.
+                        </td>
+                      </tr>
+                    ) : visibleKpiConfigs.map((c, visIdx) => {
+                      const realIdx = kpiConfigs.findIndex((x) => x.kpi_item_id === c.kpi_item_id);
+                      const metricCategory = resolveMetricCategory(c.kpi_item.metricCategory, c.kpi_name);
+                      const higherIsBetter = c.kpi_item.higher_is_better !== false && c.kpi_item.scoringDirection !== 'LOWER_IS_BETTER';
+                      const scoringDirection = resolveScoringDirection(c.kpi_item.scoringDirection, higherIsBetter, metricCategory);
+                      const unitType = resolveUnitType(c.kpi_item.unit, c.kpi_item.unitType, c.kpi_name);
+                      const layerBadge = getLayerBadgeMeta(metricCategory);
+                      const dirBadge = getDirectionBadgeMeta(scoringDirection);
+                      const prevRealIdx = visIdx > 0 ? kpiConfigs.findIndex((x) => x.kpi_item_id === visibleKpiConfigs[visIdx - 1].kpi_item_id) : -1;
+                      const nextRealIdx = visIdx < visibleKpiConfigs.length - 1 ? kpiConfigs.findIndex((x) => x.kpi_item_id === visibleKpiConfigs[visIdx + 1].kpi_item_id) : -1;
+
+                      return (
+                        <tr
+                          key={c.kpi_item_id}
+                          draggable
+                          onDragStart={() => handleDragStart(realIdx)}
+                          onDragOver={(e) => handleDragOver(e, realIdx)}
+                          onDragEnd={handleDragEnd}
                           style={{
-                            width: 44, height: 24, borderRadius: 12, border: 'none', cursor: 'pointer',
-                            background: c.is_enabled ? 'var(--green)' : 'var(--border)',
-                            transition: 'background 0.2s', position: 'relative',
+                            cursor: 'grab',
+                            opacity: dragIdx === realIdx ? 0.5 : 1,
+                            background: dragOverIdx === realIdx ? 'rgba(212,175,55,0.1)' : undefined,
+                            borderLeft: dragOverIdx === realIdx ? '3px solid var(--gold)' : '3px solid transparent',
+                            transition: 'background 0.15s, border-left 0.15s',
                           }}
                         >
-                          <div style={{ position: 'absolute', top: 3, left: c.is_enabled ? 23 : 3, width: 18, height: 18, borderRadius: '50%', background: 'white', transition: 'left 0.2s' }} />
-                        </button>
-                      </td>
-                      <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <button className="btn btn-ghost btn-sm" onClick={() => openEditKpiModal(c)} style={{ padding: '4px 8px', fontSize: 12 }}>Edit</button>
-                          <button className="btn btn-ghost btn-sm" onClick={() => handleDeleteKpi(c.kpi_item_id, c.kpi_name)} style={{ padding: '4px 8px', fontSize: 12, color: '#EF4444' }}>Hapus</button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                          <td style={{ textAlign: 'center' }}>
+                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+                              <button
+                                onClick={() => prevRealIdx >= 0 && handleMoveKpi(realIdx, prevRealIdx)}
+                                disabled={visIdx === 0}
+                                style={{ background: 'none', border: 'none', cursor: visIdx === 0 ? 'not-allowed' : 'pointer', color: visIdx === 0 ? 'var(--border)' : 'var(--text-secondary)', fontSize: 14, padding: '2px 6px', borderRadius: 4, lineHeight: 1 }}
+                                title="Pindah ke atas"
+                              >▲</button>
+                              <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, userSelect: 'none' }}>☰</span>
+                              <button
+                                onClick={() => nextRealIdx >= 0 && handleMoveKpi(realIdx, nextRealIdx)}
+                                disabled={visIdx === visibleKpiConfigs.length - 1}
+                                style={{ background: 'none', border: 'none', cursor: visIdx === visibleKpiConfigs.length - 1 ? 'not-allowed' : 'pointer', color: visIdx === visibleKpiConfigs.length - 1 ? 'var(--border)' : 'var(--text-secondary)', fontSize: 14, padding: '2px 6px', borderRadius: 4, lineHeight: 1 }}
+                                title="Pindah ke bawah"
+                              >▼</button>
+                            </div>
+                          </td>
+                          <td>
+                            <div style={{ fontWeight: 500 }}>{c.kpi_name}</div>
+                            {c.kpi_item.description && <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{c.kpi_item.description}</div>}
+                            {c.kpi_item.auto_source_role && (
+                              <div className="text-[11px] text-slate-500 dark:text-neutral-400 mt-0.5">
+                                PIC: {ROLE_LABELS[c.kpi_item.auto_source_role] || c.kpi_item.auto_source_role}
+                              </div>
+                            )}
+                          </td>
+                          <td>
+                            <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold border ${layerBadge.className}`}>
+                              {layerBadge.label}
+                            </span>
+                          </td>
+                          <td>
+                            <div className="flex flex-wrap gap-1.5 items-center">
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold border bg-slate-100 text-slate-800 border-slate-300 dark:bg-neutral-800 dark:text-neutral-200 dark:border-neutral-700">
+                                {unitType}
+                              </span>
+                              <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold border ${dirBadge.className}`}>
+                                {dirBadge.label}
+                              </span>
+                            </div>
+                          </td>
+                          <td>
+                            <div style={{ fontSize: 12, color: 'var(--text-muted)', textTransform: 'capitalize' }}>
+                              {c.kpi_item.category.replace(/_/g, ' ')}
+                            </div>
+                            {c.kpi_item.aggregateTargetCode && (
+                              <span className="inline-flex items-center mt-1 px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold border bg-indigo-50 text-indigo-800 border-indigo-300 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800">
+                                {c.kpi_item.aggregateTargetCode}
+                              </span>
+                            )}
+                          </td>
+                          <td>
+                            <button
+                              onClick={() => handleToggleKpi(c.kpi_item_id, c.is_enabled)}
+                              style={{
+                                width: 44, height: 24, borderRadius: 12, border: 'none', cursor: 'pointer',
+                                background: c.is_enabled ? 'var(--green)' : 'var(--border)',
+                                transition: 'background 0.2s', position: 'relative',
+                              }}
+                            >
+                              <div style={{ position: 'absolute', top: 3, left: c.is_enabled ? 23 : 3, width: 18, height: 18, borderRadius: '50%', background: 'white', transition: 'left 0.2s' }} />
+                            </button>
+                          </td>
+                          <td>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                              <button className="btn btn-ghost btn-sm" onClick={() => openEditKpiModal(c)} style={{ padding: '4px 8px', fontSize: 12 }}>Edit</button>
+                              <button className="btn btn-ghost btn-sm" onClick={() => handleDeleteKpi(c.kpi_item_id, c.kpi_name)} style={{ padding: '4px 8px', fontSize: 12, color: '#EF4444' }}>Hapus</button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
@@ -883,42 +1151,117 @@ export default function PengaturanPage() {
                   <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Nama KPI *</label>
                   <input className="input" value={kpiForm.name} onChange={e => setKpiForm(p => ({ ...p, name: e.target.value }))} placeholder="e.g. Omzet Offline" />
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Satuan *</label>
-                    <select className="input" value={kpiForm.unit} onChange={e => setKpiForm(p => ({ ...p, unit: e.target.value }))}>
-                      <option value="currency">Currency (Mata Uang)</option>
-                      <option value="number">Number (Angka)</option>
-                      <option value="percent">Percent (Persentase)</option>
-                    </select>
+                    <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Kategori Layer *</label>
+                    <SearchableSelect
+                      options={METRIC_CATEGORY_OPTIONS.map(o => ({ value: o.value, label: o.label, subtitle: o.subtitle }))}
+                      value={kpiForm.metricCategory}
+                      onChange={(val) => {
+                        const nextCat = (val || 'KPI_UTAMA') as MetricCategoryType;
+                        setKpiForm(p => ({
+                          ...p,
+                          metricCategory: nextCat,
+                          scoringDirection:
+                            nextCat === 'INFO_ONLY' || nextCat === 'DAILY_ACTIVITY' || nextCat === 'PROJECT'
+                              ? 'NO_SCORE'
+                              : p.scoringDirection === 'NO_SCORE'
+                                ? p.higher_is_better ? 'HIGHER_IS_BETTER' : 'LOWER_IS_BETTER'
+                                : p.scoringDirection,
+                        }));
+                      }}
+                      placeholder="Pilih layer..."
+                      searchPlaceholder="Cari layer..."
+                    />
                   </div>
                   <div>
-                    <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Tipe / Kategori *</label>
+                    <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Tipe Satuan (UnitType) *</label>
+                    <SearchableSelect
+                      options={UNIT_TYPE_OPTIONS}
+                      value={kpiForm.unitType}
+                      onChange={(val) => {
+                        const nextUnitType = (val || 'INTEGER') as UnitTypeValue;
+                        setKpiForm(p => ({
+                          ...p,
+                          unitType: nextUnitType,
+                          unit: unitFromUnitType(nextUnitType),
+                        }));
+                      }}
+                      placeholder="Pilih tipe satuan..."
+                      searchPlaceholder="Cari satuan..."
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Sumber Data / Tipe Input *</label>
                     <select className="input" value={kpiForm.category} onChange={e => setKpiForm(p => ({ ...p, category: e.target.value }))}>
                       <option value="manual">Manual (Input Bebas)</option>
                       <option value="auto_daily_log">Auto dari Daily Log</option>
                       <option value="auto_sum">Auto Sum (Agregasi)</option>
                     </select>
                   </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Arah Skor (Scoring Direction) *</label>
+                    <select
+                      className="input"
+                      value={kpiForm.scoringDirection}
+                      onChange={e => {
+                        const nextDir = e.target.value as ScoringDirectionType;
+                        setKpiForm(p => ({
+                          ...p,
+                          scoringDirection: nextDir,
+                          higher_is_better: nextDir !== 'LOWER_IS_BETTER',
+                        }));
+                      }}
+                    >
+                      {SCORING_DIRECTION_OPTIONS.map(o => (
+                        <option key={o.value} value={o.value}>{o.label}</option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
 
                 {kpiForm.category === 'auto_sum' && (
                   <div style={{ padding: '10px 12px', background: 'rgba(212,175,55,0.1)', border: '1px solid rgba(212,175,55,0.3)', borderRadius: 8, fontSize: 12, color: 'var(--text-secondary)' }}>
-                    💡 KPI bertipe <b>Auto Sum</b> akan otomatis menjumlahkan KPI dari Daily Log Sore yang di-assign ke tim. Anda bisa memilih rumus spesifik di bawah.
+                    💡 KPI bertipe <b>Auto Sum</b> akan otomatis menjumlahkan KPI dari Daily Log Sore atau KPI dengan Kode Target Agregasi yang sama.
                   </div>
                 )}
 
                 {kpiForm.category === 'auto_sum' && (
                   <div>
                     <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Rumus Agregasi</label>
-                    <select className="input" value={kpiForm.auto_sum_formula || 'omzet'} onChange={e => setKpiForm(p => ({ ...p, auto_sum_formula: e.target.value }))}>
-                      <option value="omzet">Semua Omzet/Omset (currency) — default Total GMV</option>
-                      <option value="all_currency">Semua KPI Auto Daily Log bersatuan Currency</option>
-                      <option value="all_number">Semua KPI Auto Daily Log bersatuan Number</option>
-                      <option value="by_role">Semua KPI Auto Daily Log dari Role tertentu</option>
-                      <option value="custom">Pilih KPI spesifik (custom)</option>
-                    </select>
+                    <SearchableSelect
+                      options={AUTO_SUM_FORMULA_OPTIONS}
+                      value={kpiForm.auto_sum_formula}
+                      onChange={(val) => setKpiForm(p => ({ ...p, auto_sum_formula: (val || 'omzet') as AutoSumFormula }))}
+                      placeholder="Pilih rumus agregasi..."
+                      searchPlaceholder="Cari rumus..."
+                    />
                     <p style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>Tentukan sumber data yang akan dijumlahkan secara otomatis.</p>
+                  </div>
+                )}
+
+                {kpiForm.category === 'auto_sum' && kpiForm.auto_sum_formula === 'aggregate_target' && (
+                  <div>
+                    <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Kode Target Sumber Agregasi</label>
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        className="input flex-1"
+                        value={kpiForm.auto_sum_target_code}
+                        onChange={e => setKpiForm(p => ({ ...p, auto_sum_target_code: e.target.value.toUpperCase() }))}
+                        placeholder="e.g. TOTAL_KONTEN_PUBLISH"
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => setKpiForm(p => ({ ...p, auto_sum_target_code: 'TOTAL_KONTEN_PUBLISH' }))}
+                      >
+                        TOTAL_KONTEN_PUBLISH
+                      </button>
+                    </div>
                   </div>
                 )}
 
@@ -940,6 +1283,37 @@ export default function PengaturanPage() {
                 )}
 
                 <div>
+                  <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Kode Target Agregasi (AggregateTargetCode)</label>
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      className="input flex-1"
+                      value={kpiForm.aggregateTargetCode}
+                      onChange={e => setKpiForm(p => ({ ...p, aggregateTargetCode: e.target.value.toUpperCase() }))}
+                      placeholder="Opsional, mis. TOTAL_KONTEN_PUBLISH"
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setKpiForm(p => ({ ...p, aggregateTargetCode: 'TOTAL_KONTEN_PUBLISH' }))}
+                    >
+                      + TOTAL_KONTEN_PUBLISH
+                    </button>
+                    {kpiForm.aggregateTargetCode && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => setKpiForm(p => ({ ...p, aggregateTargetCode: '' }))}
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  <p style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
+                    Isi pada metrik Daily Activity (mis. Upload Reels, Upload TikTok) agar otomatis terjumlah ke KPI Total Konten Publish.
+                  </p>
+                </div>
+
+                <div>
                   <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Ditugaskan ke (Role) *</label>
                   <select className="input" value={kpiForm.auto_source_role} onChange={e => setKpiForm(p => ({ ...p, auto_source_role: e.target.value }))}>
                     <option value="">— Pilih Role —</option>
@@ -955,16 +1329,6 @@ export default function PengaturanPage() {
                 </div>
 
                 <div>
-                  <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Arah Target *</label>
-                  <select className="input" value={kpiForm.higher_is_better ? 'true' : 'false'} onChange={e => setKpiForm(p => ({ ...p, higher_is_better: e.target.value === 'true' }))}>
-                    <option value="true">↑ Semakin tinggi semakin baik (Omzet, ROAS, Order)</option>
-                    <option value="false">↓ Semakin rendah semakin baik (Spending, Retur, Komplain)</option>
-                  </select>
-                  <p style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
-                    Menentukan apakah nilai KPI yang lebih tinggi berarti lebih baik atau lebih buruk.
-                  </p>
-                </div>
-                <div>
                   <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Deskripsi</label>
                   <input className="input" value={kpiForm.description} onChange={e => setKpiForm(p => ({ ...p, description: e.target.value }))} placeholder="Penjelasan singkat tentang KPI ini" />
                 </div>
@@ -976,7 +1340,8 @@ export default function PengaturanPage() {
             </Modal>
           )}
         </div>
-      )}
+        );
+      })()}
 
       {/* PERTANYAAN SPRINT TAB */}
       {activeTab === 'Pertanyaan Sprint' && (
@@ -1180,6 +1545,63 @@ export default function PengaturanPage() {
       {/* SISTEM TAB */}
       {activeTab === 'Sistem (Owner)' && currentUser?.role === 'owner' && (
         <div style={{ display: 'grid', gap: 24 }}>
+          <div className="card border border-sky-300/60 bg-sky-50/70 dark:border-sky-800/50 dark:bg-sky-950/20">
+            <h3 className="text-base font-bold text-sky-900 dark:text-sky-300 mb-2">
+              🧹 Klasifikasi 3-Layer KPI &amp; Gabung Duplikat
+            </h3>
+            <p className="text-[13px] text-slate-700 dark:text-neutral-300 mb-4 max-w-3xl">
+              Klasifikasikan otomatis seluruh metrik di Kamus KPI ke 3 layer (<strong>KPI Utama</strong>, <strong>Daily Activity</strong>, <strong>Info Referensi</strong>),
+              sinkronkan <code>UnitType</code> &amp; <code>ScoringDirection</code>, aktifkan agregator <strong>Total Konten Publish</strong>, serta gabungkan duplikat tanpa menghapus histori standup/laporan.
+            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={handleMigrateKpiLayers}
+                disabled={migratingLayers}
+              >
+                {migratingLayers ? 'Memproses Klasifikasi...' : '🧹 Jalankan Klasifikasi 3-Layer & Gabung Duplikat'}
+              </button>
+            </div>
+            {layerMigrationResult && (
+              <div className="mt-4 p-4 rounded-xl border border-sky-200 bg-white dark:border-sky-800/60 dark:bg-neutral-900/80">
+                {typeof layerMigrationResult.message === 'string' && layerMigrationResult.message && (
+                  <div className="text-sm font-medium text-emerald-700 dark:text-emerald-300 mb-2">
+                    ✅ {layerMigrationResult.message}
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  {Object.entries(layerMigrationResult).flatMap(([key, value]) => {
+                    if (key === 'ok' || key === 'success' || key === 'message') return [];
+                    if (typeof value === 'number' || typeof value === 'string') {
+                      return [
+                        <span
+                          key={key}
+                          className="inline-flex items-center px-2.5 py-1 rounded-md text-xs font-mono font-semibold border bg-slate-100 text-slate-800 border-slate-300 dark:bg-neutral-800 dark:text-neutral-200 dark:border-neutral-700"
+                        >
+                          {key}: {String(value)}
+                        </span>,
+                      ];
+                    }
+                    if (value && typeof value === 'object' && !Array.isArray(value)) {
+                      return Object.entries(value as Record<string, unknown>)
+                        .filter(([, subVal]) => typeof subVal === 'number' || typeof subVal === 'string')
+                        .map(([subKey, subVal]) => (
+                          <span
+                            key={`${key}.${subKey}`}
+                            className="inline-flex items-center px-2.5 py-1 rounded-md text-xs font-mono font-semibold border bg-slate-100 text-slate-800 border-slate-300 dark:bg-neutral-800 dark:text-neutral-200 dark:border-neutral-700"
+                          >
+                            {subKey}: {String(subVal)}
+                          </span>
+                        ));
+                    }
+                    return [];
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
           <div className="card" style={{ border: '1px solid rgba(215,175,124,0.35)', background: 'rgba(215,175,124,0.05)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
               <div>
@@ -1358,7 +1780,7 @@ export default function PengaturanPage() {
         </div>
       )}
 
-      {toast && <div className="toast toast-success">{toast}</div>}
+      {toast && <div className={`toast ${toast.startsWith('❌') ? 'toast-error' : 'toast-success'}`}>{toast}</div>}
     </div>
   );
 }

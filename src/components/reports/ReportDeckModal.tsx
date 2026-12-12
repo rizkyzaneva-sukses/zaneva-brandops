@@ -14,15 +14,16 @@ import {
   X,
 } from 'lucide-react';
 import {
-  calcEffectivePct,
-  calcPct,
-  formatNum,
-  getKpiStatus,
-  getKpiStatusClass,
+  evaluateMetricScore,
+  formatMetricValue,
   getProgressColor,
+  hasNumericValue,
   normalizeActionItems,
   parseNarrativePoints,
   parseNum,
+  resolveMetricCategory,
+  resolveScoringDirection,
+  resolveUnitType,
   type ActionItem,
   type ActionItemStatus,
 } from '@/lib/utils';
@@ -571,25 +572,75 @@ function NarrativeCard({
   );
 }
 
+type SnapshotMetaFields = {
+  metricCategory?: string | null;
+  scoringDirection?: string | null;
+  unitType?: string | null;
+};
+
+function getBadgeClassForEval(status: 'achieved' | 'on_track' | 'at_risk' | 'behind' | 'info' | 'neutral'): string {
+  switch (status) {
+    case 'achieved':
+      return 'status-achieved';
+    case 'on_track':
+      return 'status-on-track';
+    case 'at_risk':
+      return 'status-at-risk';
+    case 'behind':
+      return 'status-behind';
+    default:
+      return 'bg-white/10 text-neutral-200 border-white/20';
+  }
+}
+
 function buildWeeklySlides(
   report: WeeklyDeckReport,
   renderActionsSlide: (rawActions: ActionItem[] | undefined, emptyLabel: string) => React.ReactNode
 ): SlideDef[] {
-  const kpis = (report.kpis || []).map((k) => {
+  const allKpis = (report.kpis || []).map((k) => {
+    const ext = k as typeof k & SnapshotMetaFields;
+    const metricCategory = resolveMetricCategory(ext.metricCategory, k.kpi_name);
+    const inferredHigher =
+      k.higher_is_better === undefined
+        ? !/(^acos\b|persentase\s*iklan|rasio\s*batal|rasio\s*retur|retur\s*%)/i.test(k.kpi_name)
+        : k.higher_is_better !== false;
+    const scoringDirection = resolveScoringDirection(ext.scoringDirection, inferredHigher, metricCategory);
+    const unitType = resolveUnitType(k.unit, ext.unitType, k.kpi_name);
     const targetVal = parseNum(k.target);
-    const actualVal = parseNum(k.actual);
-    const higher = k.higher_is_better !== false;
-    const pct = targetVal > 0 ? calcPct(actualVal, targetVal) : k.pct || 0;
-    const score = typeof k.score === 'number' ? k.score : calcEffectivePct(actualVal, targetVal, higher);
-    return { ...k, targetVal, actualVal, pct, score, statusInfo: getKpiStatus(score) };
+    const actualVal = hasNumericValue(k.actual) ? parseNum(k.actual) : null;
+    const evalRes = evaluateMetricScore({
+      actual: actualVal,
+      target: targetVal,
+      metricCategory,
+      scoringDirection,
+    });
+    return {
+      ...k,
+      metricCategory,
+      scoringDirection,
+      unitType,
+      targetVal,
+      actualVal,
+      evalRes,
+    };
   });
 
-  const scored = kpis.filter((k) => k.targetVal > 0);
+  const kpis = allKpis.filter((k) => k.metricCategory === 'KPI_UTAMA' || k.metricCategory === 'INFO_ONLY');
+  const excludedCount = allKpis.length - kpis.length;
+
+  const scored = kpis.filter((k) => k.evalRes.kind === 'scored');
   const overallScore =
-    scored.length > 0 ? Math.round(scored.reduce((s, k) => s + k.score, 0) / scored.length) : 0;
-  const achievedCount = scored.filter((k) => k.score >= 100).length;
-  const behindCount = scored.filter((k) => k.score < 70).length;
-  const gmvKpi = kpis.find((k) => k.category === 'auto_sum' || /^total\s*gmv/i.test(k.kpi_name)) || kpis[0];
+    scored.length > 0
+      ? Math.round(scored.reduce((s, k) => s + (k.evalRes.score ?? 0), 0) / scored.length)
+      : null;
+  const achievedCount = scored.filter((k) => k.evalRes.status === 'achieved').length;
+  const behindCount = scored.filter(
+    (k) => k.evalRes.status === 'behind' || k.evalRes.status === 'at_risk'
+  ).length;
+  const gmvKpi =
+    kpis.find((k) => k.category === 'auto_sum' || /^total\s*gmv/i.test(k.kpi_name)) ||
+    kpis.find((k) => k.unitType === 'CURRENCY' && k.metricCategory === 'KPI_UTAMA') ||
+    kpis[0];
   const actions = normalizeActionItems(report.action_items);
   const openActions = actions.filter((a) => a.status !== 'done').length;
 
@@ -628,14 +679,25 @@ function buildWeeklySlides(
             {[
               {
                 label: 'Overall Effective Score',
-                value: `${overallScore}%`,
-                sub: `${scored.length} KPI bertarget`,
-                color: getProgressColor(overallScore),
+                value: overallScore !== null ? `${overallScore}%` : '—',
+                sub: overallScore !== null ? `${scored.length} KPI bertarget dinilai` : 'Belum ada KPI bertarget',
+                color: overallScore !== null ? getProgressColor(overallScore) : '#9A9A9A',
               },
               {
                 label: gmvKpi?.kpi_name || 'Total GMV',
-                value: gmvKpi ? formatNum(gmvKpi.actualVal, gmvKpi.unit) : '—',
-                sub: gmvKpi ? `Target ${formatNum(gmvKpi.targetVal, gmvKpi.unit)} (${gmvKpi.pct}%)` : '—',
+                value:
+                  gmvKpi && gmvKpi.actualVal !== null
+                    ? formatMetricValue(gmvKpi.actualVal, gmvKpi.unitType, gmvKpi.kpi_name)
+                    : '—',
+                sub: gmvKpi
+                  ? gmvKpi.targetVal > 0
+                    ? `Target ${formatMetricValue(gmvKpi.targetVal, gmvKpi.unitType, gmvKpi.kpi_name)}${
+                        gmvKpi.evalRes.kind === 'scored' && gmvKpi.evalRes.pct !== null
+                          ? ` (${gmvKpi.evalRes.pct}%)`
+                          : ''
+                      }`
+                    : 'Target belum diisi'
+                  : '—',
                 color: '#D7AF7C',
               },
               {
@@ -681,65 +743,91 @@ function buildWeeklySlides(
       kicker: 'KPI Scorecard',
       title: 'Performa KPI Mingguan — Target vs Aktual',
       render: () => (
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-sm">
-            <thead>
-              <tr className="bg-[#151515] border-b border-white/10 text-[11px] font-mono uppercase tracking-wider text-[#D7AF7C]">
-                <th className="py-2.5 px-3 text-left">KPI</th>
-                <th className="py-2.5 px-3 text-right">Target</th>
-                <th className="py-2.5 px-3 text-right">Aktual</th>
-                <th className="py-2.5 px-3 text-left">Pencapaian</th>
-                <th className="py-2.5 px-3 text-center">Status</th>
-                <th className="py-2.5 px-3 text-left">Catatan</th>
-              </tr>
-            </thead>
-            <tbody>
-              {kpis.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="py-8 text-center text-neutral-400">
-                    Belum ada data KPI.
-                  </td>
+        <div className="space-y-3">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-sm">
+              <thead>
+                <tr className="bg-[#151515] border-b border-white/10 text-[11px] font-mono uppercase tracking-wider text-[#D7AF7C]">
+                  <th className="py-2.5 px-3 text-left">KPI</th>
+                  <th className="py-2.5 px-3 text-right">Target</th>
+                  <th className="py-2.5 px-3 text-right">Aktual</th>
+                  <th className="py-2.5 px-3 text-left">Pencapaian</th>
+                  <th className="py-2.5 px-3 text-center">Status</th>
+                  <th className="py-2.5 px-3 text-left">Catatan</th>
                 </tr>
-              ) : (
-                kpis.map((k) => {
-                  const color = getProgressColor(k.score);
-                  return (
-                    <tr key={k.kpi_item_id} className="border-b border-white/5 hover:bg-white/[0.03]">
-                      <td className="py-2.5 px-3 font-medium text-white">
-                        {k.kpi_name}
-                        {k.higher_is_better === false && (
-                          <span className="ml-2 text-[10px] font-mono text-amber-300">(lower better)</span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono text-neutral-400 tabular-nums">
-                        {k.targetVal ? formatNum(k.targetVal, k.unit) : '—'}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono font-semibold text-white tabular-nums">
-                        {formatNum(k.actualVal, k.unit)}
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <div className="flex items-center gap-2.5">
-                          <div className="w-20 h-2 bg-white/10 rounded-full overflow-hidden shrink-0">
-                            <div
-                              className="h-full rounded-full"
-                              style={{ width: `${Math.min(k.score, 100)}%`, background: color }}
-                            />
-                          </div>
-                          <span className="font-mono font-bold text-xs tabular-nums" style={{ color }}>
-                            {k.pct}%
+              </thead>
+              <tbody>
+                {kpis.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-8 text-center text-neutral-400">
+                      Belum ada data KPI utama.
+                    </td>
+                  </tr>
+                ) : (
+                  kpis.map((k) => {
+                    const isInfoOnly = k.evalRes.kind === 'info_only';
+                    const isNoTarget = k.evalRes.kind === 'no_target';
+                    const isNoData = k.evalRes.kind === 'no_data';
+                    const isLowerBetter = k.scoringDirection === 'LOWER_IS_BETTER';
+                    const scoreVal = k.evalRes.score ?? 0;
+                    const barColor = isLowerBetter
+                      ? (k.actualVal ?? 0) <= k.targetVal
+                        ? '#10B981'
+                        : '#EF4444'
+                      : getProgressColor(scoreVal);
+                    const barWidth = isLowerBetter ? 100 : Math.min(scoreVal, 100);
+
+                    return (
+                      <tr key={k.kpi_item_id || k.kpi_name} className="border-b border-white/5 hover:bg-white/[0.03]">
+                        <td className="py-2.5 px-3 font-medium text-white">
+                          <span>{k.kpi_name}</span>
+                          {isLowerBetter && (
+                            <span className="ml-2 text-[10px] font-mono text-[#D7AF7C]">(≤ Target)</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono text-neutral-400 tabular-nums">
+                          {k.targetVal > 0 ? formatMetricValue(k.targetVal, k.unitType, k.kpi_name) : '—'}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-semibold text-white tabular-nums">
+                          {k.actualVal !== null ? formatMetricValue(k.actualVal, k.unitType, k.kpi_name) : '—'}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          {isInfoOnly ? (
+                            <span className="text-xs font-mono text-neutral-400">Tanpa skor</span>
+                          ) : isNoTarget || isNoData ? (
+                            <span className="text-xs font-mono text-neutral-400">—</span>
+                          ) : (
+                            <div className="flex items-center gap-2.5">
+                              <div className="w-20 h-2 bg-white/10 rounded-full overflow-hidden shrink-0">
+                                <div
+                                  className="h-full rounded-full"
+                                  style={{ width: `${barWidth}%`, background: barColor }}
+                                />
+                              </div>
+                              <span className="font-mono font-bold text-xs tabular-nums" style={{ color: barColor }}>
+                                {k.evalRes.pct ?? 0}%
+                              </span>
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-center">
+                          <span className={`badge ${getBadgeClassForEval(k.evalRes.status)}`}>
+                            {k.evalRes.label}
                           </span>
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-3 text-center">
-                        <span className={`badge ${getKpiStatusClass(k.score)}`}>{k.statusInfo.label}</span>
-                      </td>
-                      <td className="py-2.5 px-3 text-xs text-neutral-300">{k.notes || '—'}</td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+                        </td>
+                        <td className="py-2.5 px-3 text-xs text-neutral-300">{k.notes || '—'}</td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+          {excludedCount > 0 && (
+            <div className="text-[11px] text-neutral-400 font-mono">
+              Catatan: {excludedCount} metrik aktivitas harian / OKR / project tidak ditampilkan di Scorecard Utama dan dapat dipantau di Rekap KPI Bulanan.
+            </div>
+          )}
         </div>
       ),
     },
@@ -792,15 +880,50 @@ function buildMonthlySlides(
   report: MonthlyDeckReport,
   renderActionsSlide: (rawActions: ActionItem[] | undefined, emptyLabel: string) => React.ReactNode
 ): SlideDef[] {
-  const scorecard = report.scorecard || [];
+  const allRows = (report.scorecard || []).map((e) => {
+    const ext = e as typeof e & SnapshotMetaFields;
+    const metricCategory = resolveMetricCategory(ext.metricCategory, e.kpi_name);
+    const inferredHigher =
+      e.higher_is_better === undefined
+        ? !/(^acos\b|persentase\s*iklan|rasio\s*batal|rasio\s*retur|retur\s*%)/i.test(e.kpi_name)
+        : e.higher_is_better !== false;
+    const scoringDirection = resolveScoringDirection(ext.scoringDirection, inferredHigher, metricCategory);
+    const unitType = resolveUnitType(e.unit, ext.unitType, e.kpi_name);
+    const targetVal = parseNum(e.target_monthly);
+    const actualVal = hasNumericValue(e.actual_monthly) ? parseNum(e.actual_monthly) : null;
+    const evalRes = evaluateMetricScore({
+      actual: actualVal,
+      target: targetVal,
+      metricCategory,
+      scoringDirection,
+    });
+    return {
+      ...e,
+      metricCategory,
+      scoringDirection,
+      unitType,
+      targetVal,
+      actualVal,
+      evalRes,
+    };
+  });
+
+  const scorecard = allRows.filter((e) => e.metricCategory === 'KPI_UTAMA' || e.metricCategory === 'INFO_ONLY');
+  const excludedCount = allRows.length - scorecard.length;
+
+  const scored = scorecard.filter((e) => e.evalRes.kind === 'scored');
   const overallScore =
-    scorecard.length > 0 ? Math.round(scorecard.reduce((s, e) => s + (e.score || 0), 0) / scorecard.length) : 0;
-  const achievedCount = scorecard.filter((e) => e.score >= 100).length;
-  const onTrackCount = scorecard.filter((e) => e.score >= 70 && e.score < 100).length;
-  const behindCount = scorecard.filter((e) => e.score < 70).length;
+    scored.length > 0
+      ? Math.round(scored.reduce((s, e) => s + (e.evalRes.score ?? 0), 0) / scored.length)
+      : null;
+  const achievedCount = scored.filter((e) => e.evalRes.status === 'achieved').length;
+  const onTrackCount = scored.filter((e) => e.evalRes.status === 'on_track').length;
+  const behindCount = scored.filter(
+    (e) => e.evalRes.status === 'behind' || e.evalRes.status === 'at_risk'
+  ).length;
   const gmvRow =
     scorecard.find((e) => /^total\s*gmv/i.test(e.kpi_name)) ||
-    scorecard.find((e) => e.unit === 'currency') ||
+    scorecard.find((e) => e.unitType === 'CURRENCY' && e.metricCategory === 'KPI_UTAMA') ||
     scorecard[0];
 
   return [
@@ -838,14 +961,25 @@ function buildMonthlySlides(
             {[
               {
                 label: 'Overall Monthly Score',
-                value: `${overallScore}%`,
-                sub: `Rata-rata ${scorecard.length} KPI`,
-                color: getProgressColor(overallScore),
+                value: overallScore !== null ? `${overallScore}%` : '—',
+                sub: overallScore !== null ? `Rata-rata ${scored.length} KPI bertarget` : 'Belum ada KPI bertarget',
+                color: overallScore !== null ? getProgressColor(overallScore) : '#9A9A9A',
               },
               {
                 label: gmvRow?.kpi_name || 'Total GMV',
-                value: gmvRow ? formatNum(gmvRow.actual_monthly, gmvRow.unit) : '—',
-                sub: gmvRow ? `Target ${formatNum(gmvRow.target_monthly, gmvRow.unit)} (${gmvRow.pct}%)` : '—',
+                value:
+                  gmvRow && gmvRow.actualVal !== null
+                    ? formatMetricValue(gmvRow.actualVal, gmvRow.unitType, gmvRow.kpi_name)
+                    : '—',
+                sub: gmvRow
+                  ? gmvRow.targetVal > 0
+                    ? `Target ${formatMetricValue(gmvRow.targetVal, gmvRow.unitType, gmvRow.kpi_name)}${
+                        gmvRow.evalRes.kind === 'scored' && gmvRow.evalRes.pct !== null
+                          ? ` (${gmvRow.evalRes.pct}%)`
+                          : ''
+                      }`
+                    : 'Target belum diisi'
+                  : '—',
                 color: '#D7AF7C',
               },
               {
@@ -891,60 +1025,95 @@ function buildMonthlySlides(
       kicker: 'Monthly Scorecard',
       title: 'Rekap Pencapaian KPI Bulanan',
       render: () => (
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-sm">
-            <thead>
-              <tr className="bg-[#151515] border-b border-white/10 text-[11px] font-mono uppercase tracking-wider text-[#D7AF7C]">
-                <th className="py-2.5 px-3 text-left">KPI</th>
-                <th className="py-2.5 px-3 text-center">Mode</th>
-                <th className="py-2.5 px-3 text-right">Target Bulanan</th>
-                <th className="py-2.5 px-3 text-right">Aktual Bulanan</th>
-                <th className="py-2.5 px-3 text-left">Pencapaian</th>
-                <th className="py-2.5 px-3 text-center">Score</th>
-              </tr>
-            </thead>
-            <tbody>
-              {scorecard.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="py-8 text-center text-neutral-400">
-                    Belum ada data scorecard.
-                  </td>
+        <div className="space-y-3">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-sm">
+              <thead>
+                <tr className="bg-[#151515] border-b border-white/10 text-[11px] font-mono uppercase tracking-wider text-[#D7AF7C]">
+                  <th className="py-2.5 px-3 text-left">KPI</th>
+                  <th className="py-2.5 px-3 text-center">Mode</th>
+                  <th className="py-2.5 px-3 text-right">Target Bulanan</th>
+                  <th className="py-2.5 px-3 text-right">Aktual Bulanan</th>
+                  <th className="py-2.5 px-3 text-left">Pencapaian</th>
+                  <th className="py-2.5 px-3 text-center">Score</th>
                 </tr>
-              ) : (
-                scorecard.map((e) => {
-                  const color = getProgressColor(e.score);
-                  return (
-                    <tr key={e.kpi_name} className="border-b border-white/5 hover:bg-white/[0.03]">
-                      <td className="py-2.5 px-3 font-medium text-white">{e.kpi_name}</td>
-                      <td className="py-2.5 px-3 text-center font-mono text-[11px] uppercase text-neutral-400">
-                        {e.agg_mode || 'sum'}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono text-neutral-400 tabular-nums">
-                        {formatNum(e.target_monthly, e.unit)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono font-semibold text-white tabular-nums">
-                        {formatNum(e.actual_monthly, e.unit)}
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <div className="flex items-center gap-2.5">
-                          <div className="w-20 h-2 bg-white/10 rounded-full overflow-hidden shrink-0">
-                            <div
-                              className="h-full rounded-full"
-                              style={{ width: `${Math.min(e.score, 100)}%`, background: color }}
-                            />
-                          </div>
-                          <span className={`badge ${getKpiStatusClass(e.score)}`}>{e.pct}%</span>
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-3 text-center font-mono font-bold tabular-nums" style={{ color }}>
-                        {e.score}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {scorecard.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-8 text-center text-neutral-400">
+                      Belum ada data scorecard utama.
+                    </td>
+                  </tr>
+                ) : (
+                  scorecard.map((e) => {
+                    const isInfoOnly = e.evalRes.kind === 'info_only';
+                    const isNoTarget = e.evalRes.kind === 'no_target';
+                    const isNoData = e.evalRes.kind === 'no_data';
+                    const isLowerBetter = e.scoringDirection === 'LOWER_IS_BETTER';
+                    const scoreVal = e.evalRes.score ?? 0;
+                    const barColor = isLowerBetter
+                      ? (e.actualVal ?? 0) <= e.targetVal
+                        ? '#10B981'
+                        : '#EF4444'
+                      : getProgressColor(scoreVal);
+                    const barWidth = isLowerBetter ? 100 : Math.min(scoreVal, 100);
+
+                    return (
+                      <tr key={e.kpi_name} className="border-b border-white/5 hover:bg-white/[0.03]">
+                        <td className="py-2.5 px-3 font-medium text-white">
+                          <span>{e.kpi_name}</span>
+                          {isLowerBetter && (
+                            <span className="ml-2 text-[10px] font-mono text-[#D7AF7C]">(≤ Target)</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-mono text-[11px] uppercase text-neutral-400">
+                          {e.agg_mode || 'sum'}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono text-neutral-400 tabular-nums">
+                          {e.targetVal > 0 ? formatMetricValue(e.targetVal, e.unitType, e.kpi_name) : '—'}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-semibold text-white tabular-nums">
+                          {e.actualVal !== null ? formatMetricValue(e.actualVal, e.unitType, e.kpi_name) : '—'}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          {isInfoOnly || isNoTarget || isNoData ? (
+                            <span className={`badge ${getBadgeClassForEval(e.evalRes.status)}`}>
+                              {e.evalRes.label}
+                            </span>
+                          ) : (
+                            <div className="flex items-center gap-2.5">
+                              <div className="w-20 h-2 bg-white/10 rounded-full overflow-hidden shrink-0">
+                                <div
+                                  className="h-full rounded-full"
+                                  style={{ width: `${barWidth}%`, background: barColor }}
+                                />
+                              </div>
+                              <span className={`badge ${getBadgeClassForEval(e.evalRes.status)}`}>
+                                {isLowerBetter ? e.evalRes.label : `${e.evalRes.pct ?? 0}%`}
+                              </span>
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-mono font-bold tabular-nums">
+                          {isInfoOnly || isNoTarget || isNoData ? (
+                            <span className="text-neutral-400 font-normal">—</span>
+                          ) : (
+                            <span style={{ color: barColor }}>{scoreVal}</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+          {excludedCount > 0 && (
+            <div className="text-[11px] text-neutral-400 font-mono">
+              Catatan: {excludedCount} metrik aktivitas harian / OKR / project tidak ditampilkan di Scorecard Utama dan dapat dipantau di Rekap KPI Bulanan.
+            </div>
+          )}
         </div>
       ),
     },

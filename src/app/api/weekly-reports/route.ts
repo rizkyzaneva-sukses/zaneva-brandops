@@ -4,7 +4,16 @@ import { cookies } from 'next/headers';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { sessionOptions, SessionData } from '@/lib/session';
-import { calcEffectivePct, createActionItem, normalizeActionItems, parseNum, type ActionItemStatus } from '@/lib/utils';
+import {
+  createActionItem,
+  evaluateMetricScore,
+  hasNumericValue,
+  normalizeActionItems,
+  parseNum,
+  resolveMetricCategory,
+  resolveScoringDirection,
+  type ActionItemStatus,
+} from '@/lib/utils';
 import { extractYearFromDate, isYearArchived } from '@/lib/yearArchive';
 
 const FINAL_STATUSES = ['submitted', 'reviewed'] as const;
@@ -139,15 +148,73 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'week_start dan week_end wajib' }, { status: 400 });
     }
 
-    // Quality gate: any behind KPI (effective score < 70) requires root cause + action items
-    const behind = kpis.filter((k: { actual?: string; target?: string; higher_is_better?: boolean; score?: number }) => {
-      if (typeof k.score === 'number') return k.score < 70;
-      const actual = parseNum(k.actual);
-      const target = parseNum(k.target);
-      if (!target) return false;
-      const score = calcEffectivePct(actual, target, k.higher_is_better !== false);
-      return score < 70;
+    const allKpiItems = await prisma.kpiItem.findMany({
+      select: {
+        id: true,
+        name: true,
+        metricCategory: true,
+        scoringDirection: true,
+        higher_is_better: true,
+      },
     });
+    const metaById = new Map(allKpiItems.map((item) => [item.id, item]));
+    const metaByName = new Map(allKpiItems.map((item) => [item.name.toLowerCase(), item]));
+
+    // Quality gate: any behind KPI (scored < 70) requires root cause + action items
+    const behind = kpis.filter(
+      (k: {
+        kpi_item_id?: string;
+        kpi_name?: string;
+        actual?: unknown;
+        target?: unknown;
+        higher_is_better?: boolean;
+        metricCategory?: string;
+        scoringDirection?: string;
+      }) => {
+        const meta =
+          (k.kpi_item_id ? metaById.get(k.kpi_item_id) : undefined) ||
+          (k.kpi_name ? metaByName.get(String(k.kpi_name).toLowerCase()) : undefined);
+
+        const metricCategory = resolveMetricCategory(
+          k.metricCategory || meta?.metricCategory,
+          k.kpi_name || meta?.name
+        );
+        if (metricCategory === 'INFO_ONLY' || metricCategory === 'DAILY_ACTIVITY' || metricCategory === 'PROJECT') {
+          return false;
+        }
+
+        const higherIsBetter =
+          k.higher_is_better !== undefined
+            ? k.higher_is_better !== false
+            : meta
+              ? meta.higher_is_better !== false
+              : true;
+
+        const scoringDirection = resolveScoringDirection(
+          k.scoringDirection || meta?.scoringDirection,
+          higherIsBetter,
+          metricCategory
+        );
+        if (scoringDirection === 'NO_SCORE') {
+          return false;
+        }
+
+        const target = parseNum(k.target);
+        if (target <= 0) {
+          return false;
+        }
+
+        const actual = hasNumericValue(k.actual) ? parseNum(k.actual) : null;
+        const evalRes = evaluateMetricScore({
+          actual,
+          target,
+          metricCategory,
+          scoringDirection,
+        });
+
+        return evalRes.kind === 'scored' && evalRes.score !== null && evalRes.score < 70;
+      }
+    );
 
     if (behind.length > 0) {
       if (!String(data.root_cause || '').trim()) {

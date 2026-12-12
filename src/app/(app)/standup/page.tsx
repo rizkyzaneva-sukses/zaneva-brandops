@@ -3,8 +3,22 @@
 import { useState, useEffect, useCallback, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { getStandupQuestions, getDailyLogConfig, CONTENT_STATUS_OPTIONS, type StandupSection } from '@/lib/standupConfig';
-import { getCurrentWeek, formatCurrency, getBusinessDateISO, parseBusinessDate } from '@/lib/utils';
+import {
+  getCurrentWeek,
+  formatCurrency,
+  getBusinessDateISO,
+  parseBusinessDate,
+  resolveUnitType,
+  resolveMetricCategory,
+  resolveScoringDirection,
+  formatMetricValue,
+  validateDailyInputValue,
+  type UnitTypeValue,
+  type MetricCategoryType,
+  type ScoringDirectionType,
+} from '@/lib/utils';
 import FormattedNumberInput from '@/components/ui/FormattedNumberInput';
+import SearchableSelect from '@/components/ui/SearchableSelect';
 import Link from 'next/link';
 
 interface User {
@@ -28,9 +42,53 @@ interface KpiFeedback {
   kpi_name: string;
   pct: number;
   status: string;
+  status_label?: string;
+  score_kind?: string;
   actual_value: number | null;
   target_value: number;
   unit: string;
+  unitType?: string | null;
+}
+
+interface DynamicLogField {
+  key: string;
+  label: string;
+  unit: string;
+  unitType: UnitTypeValue;
+  metricCategory: MetricCategoryType;
+  scoringDirection: ScoringDirectionType;
+  placeholder: string;
+}
+
+interface DynamicKpiConfigItem {
+  kpi_item_id: string;
+  kpi_name: string;
+  kpi_item: {
+    unit: string;
+    category: string;
+    auto_source?: string | null;
+    auto_source_role?: string | null;
+    higher_is_better?: boolean;
+    unitType?: string | null;
+    metricCategory?: string | null;
+    scoringDirection?: string | null;
+  };
+}
+
+interface ResolvedLogRow {
+  key: string;
+  label: string;
+  unit: 'currency' | 'number' | 'text' | 'status';
+  unitType: UnitTypeValue;
+  metricCategory?: MetricCategoryType;
+  scoringDirection?: ScoringDirectionType;
+  placeholder?: string;
+}
+
+interface ResolvedLogConfig {
+  title: string;
+  columns: string[];
+  rows: ResolvedLogRow[];
 }
 
 function extractContentLog(dailyLog: Record<string, unknown>) {
@@ -82,7 +140,7 @@ function StandupContent() {
   const [kpiFeedback, setKpiFeedback] = useState<KpiFeedback[] | null>(null);
   const [showFeedback, setShowFeedback] = useState(false);
   const [recapOpen, setRecapOpen] = useState(false);
-  const [dynamicLogFields, setDynamicLogFields] = useState<any[] | null>(null);
+  const [dynamicLogFields, setDynamicLogFields] = useState<DynamicLogField[] | null>(null);
   const [customSections, setCustomSections] = useState<StandupSection[] | null>(null);
   const [isEditingSubmitted, setIsEditingSubmitted] = useState(false);
 
@@ -137,12 +195,12 @@ function StandupContent() {
     try {
       const res = await fetch(`/api/kpi-monitor/items?brand_id=${brandId}&enabled_only=true`);
       if (res.ok) {
-        const data = await res.json();
+        const data = (await res.json()) as DynamicKpiConfigItem[];
         // Filter KPIs assigned to this role:
         // 1. auto_daily_log KPIs with matching auto_source_role
         // 2. manual KPIs with matching auto_source_role (assigned to role for daily input)
         // For brand_manager: also include KPIs where auto_source_role is null/empty
-        const assigned = data.filter((c: any) => {
+        const assigned = data.filter((c) => {
           const category = c.kpi_item.category;
           const sourceRole = c.kpi_item.auto_source_role;
           // auto_sum KPIs are never shown in daily log (they aggregate automatically)
@@ -153,12 +211,24 @@ function StandupContent() {
           if (role === 'brand_manager' && !sourceRole && category !== 'auto_sum') return true;
           return false;
         });
-        setDynamicLogFields(assigned.map((c: any) => ({
-          key: c.kpi_item.auto_source || `custom_${c.kpi_item_id}`,
-          label: c.kpi_name,
-          unit: c.kpi_item.unit,
-          placeholder: c.kpi_item.unit === 'currency' ? '0' : c.kpi_item.unit === 'percent' ? '0' : '0',
-        })));
+        setDynamicLogFields(assigned.map((c) => {
+          const metricCategory = resolveMetricCategory(c.kpi_item.metricCategory, c.kpi_name);
+          const unitType = resolveUnitType(c.kpi_item.unit, c.kpi_item.unitType, c.kpi_name);
+          const scoringDirection = resolveScoringDirection(
+            c.kpi_item.scoringDirection,
+            c.kpi_item.higher_is_better !== false,
+            metricCategory
+          );
+          return {
+            key: c.kpi_item.auto_source || `custom_${c.kpi_item_id}`,
+            label: c.kpi_name,
+            unit: c.kpi_item.unit,
+            unitType,
+            metricCategory,
+            scoringDirection,
+            placeholder: '0',
+          };
+        }));
       } else {
         setDynamicLogFields([]);
       }
@@ -196,7 +266,7 @@ function StandupContent() {
 
   // Daily Log Config: prioritize dynamic KPI fields from KPI Config (per role)
   // Only fall back to hardcoded config if dynamic fetch hasn't completed yet (null)
-  let logConfig: ReturnType<typeof getDailyLogConfig> = null;
+  let logConfig: ResolvedLogConfig | null = null;
 
   if (dynamicLogFields !== null && dynamicLogFields.length > 0) {
     // Use dynamic fields from KPI Config — this is the primary source
@@ -211,19 +281,49 @@ function StandupContent() {
       columns: ['Metrik', 'Aktual', 'Catatan'],
       rows: dynamicLogFields.map(f => ({
         key: f.key,
-        label: f.label + (f.unit === 'currency' ? ' (Rp)' : f.unit === 'percent' ? ' (%)' : ''),
-        unit: f.unit as 'currency' | 'number' | 'text' | 'status',
-        placeholder: f.placeholder || (f.unit === 'currency' ? '0' : '0'),
+        label:
+          f.label +
+          (f.unitType === 'CURRENCY' && !/\(rp\)/i.test(f.label)
+            ? ' (Rp)'
+            : f.unitType === 'PERCENT' && !/%/.test(f.label)
+              ? ' (%)'
+              : ''),
+        unit: (f.unit === 'currency' ? 'currency' : 'number') as 'currency' | 'number',
+        unitType: f.unitType,
+        metricCategory: f.metricCategory,
+        scoringDirection: f.scoringDirection,
+        placeholder: f.placeholder || '0',
       })),
     };
   } else if (dynamicLogFields === null) {
     // Still loading — use hardcoded config as temporary fallback
-    logConfig = user ? getDailyLogConfig(user.role) : null;
+    const fallbackConfig = user ? getDailyLogConfig(user.role) : null;
+    if (fallbackConfig) {
+      logConfig = {
+        ...fallbackConfig,
+        rows: fallbackConfig.rows.map(r => ({
+          ...r,
+          unitType: resolveUnitType(r.unit === 'currency' ? 'currency' : 'number', undefined, r.label),
+        })),
+      };
+    }
   }
   // If dynamicLogFields is [] (empty array), it means no KPIs are assigned to this role — show nothing
 
   async function handleSave(status: 'draft' | 'submitted') {
     if (!user) return;
+
+    if (status === 'submitted' && tab === 'sore' && logConfig && logConfig.rows[0]?.unit !== 'status') {
+      for (const row of logConfig.rows) {
+        if (row.unit === 'text' || row.unit === 'status') continue;
+        const validation = validateDailyInputValue(dailyLog[row.key] || '', row.unitType, row.label);
+        if (!validation.valid && validation.severity === 'error') {
+          showToast(validation.message || `${row.label}: input tidak valid`, 'error');
+          return;
+        }
+      }
+    }
+
     setSaving(true);
 
     try {
@@ -311,22 +411,21 @@ function StandupContent() {
             {parseBusinessDate(selectedDate).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
           </p>
         </div>
-        <div>
+        <div className="w-full sm:w-64">
           <label style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)', marginBottom: 4, fontWeight: 600 }}>Tanggal Sprint (Max H-2 Susulan)</label>
-          <select
-            className="input"
-            style={{ width: 'auto', fontSize: 13 }}
+          <SearchableSelect
+            options={dateOptions.map((opt) => ({ value: opt.iso, label: opt.label }))}
             value={selectedDate}
-            onChange={(e) => {
-              setSelectedDate(e.target.value);
+            onChange={(val) => {
+              if (!val) return;
+              setSelectedDate(val);
               setShowFeedback(false);
               setIsEditingSubmitted(false);
             }}
-          >
-            {dateOptions.map((opt) => (
-              <option key={opt.iso} value={opt.iso}>{opt.label}</option>
-            ))}
-          </select>
+            placeholder="Pilih tanggal..."
+            searchPlaceholder="Cari tanggal..."
+            className="w-full"
+          />
         </div>
       </div>
 
@@ -440,83 +539,153 @@ function StandupContent() {
 
               {logConfig.rows[0]?.unit === 'status' ? (
                 // Creative/RnD - content log
-                <div style={{ display: 'grid', gap: 12 }}>
-                  {logConfig.rows.map(row => (
-                    <div key={row.key} style={{ display: 'grid', gridTemplateColumns: '120px 1fr 140px 1fr', gap: 10, alignItems: 'center' }}>
-                      <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>{row.label}</span>
-                      <input className="input" placeholder="Judul / nama konten" disabled={isSubmitted && !isEditingSubmitted}
-                        value={contentLog[row.key]?.title || ''}
-                        onChange={e => setContentLog(p => ({ ...p, [row.key]: { ...p[row.key], title: e.target.value } }))}
-                      />
-                      <select className="input" disabled={isSubmitted && !isEditingSubmitted}
-                        value={contentLog[row.key]?.status || ''}
-                        onChange={e => setContentLog(p => ({ ...p, [row.key]: { ...p[row.key], status: e.target.value } }))}
-                      >
-                        <option value="">Status</option>
-                        {CONTENT_STATUS_OPTIONS.map(s => <option key={s} value={s}>{s}</option>)}
-                      </select>
-                      <input className="input" placeholder="Catatan" disabled={isSubmitted && !isEditingSubmitted}
-                        value={contentLog[row.key]?.notes || ''}
-                        onChange={e => setContentLog(p => ({ ...p, [row.key]: { ...p[row.key], notes: e.target.value } }))}
-                      />
-                    </div>
-                  ))}
+                <div className="overflow-x-auto">
+                  <div style={{ display: 'grid', gap: 12, minWidth: 560 }}>
+                    {logConfig.rows.map(row => (
+                      <div key={row.key} style={{ display: 'grid', gridTemplateColumns: '120px 1fr 140px 1fr', gap: 10, alignItems: 'center' }}>
+                        <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>{row.label}</span>
+                        <input className="input" placeholder="Judul / nama konten" disabled={isSubmitted && !isEditingSubmitted}
+                          value={contentLog[row.key]?.title || ''}
+                          onChange={e => setContentLog(p => ({ ...p, [row.key]: { ...p[row.key], title: e.target.value } }))}
+                        />
+                        <select className="input" disabled={isSubmitted && !isEditingSubmitted}
+                          value={contentLog[row.key]?.status || ''}
+                          onChange={e => setContentLog(p => ({ ...p, [row.key]: { ...p[row.key], status: e.target.value } }))}
+                        >
+                          <option value="">Status</option>
+                          {CONTENT_STATUS_OPTIONS.map(s => <option key={s} value={s}>{s}</option>)}
+                        </select>
+                        <input className="input" placeholder="Catatan" disabled={isSubmitted && !isEditingSubmitted}
+                          value={contentLog[row.key]?.notes || ''}
+                          onChange={e => setContentLog(p => ({ ...p, [row.key]: { ...p[row.key], notes: e.target.value } }))}
+                        />
+                      </div>
+                    ))}
+                  </div>
                 </div>
               ) : (
                 // BM/Marketplace/PR - metrics table
-                <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-                  <thead>
-                    <tr>
-                      {logConfig.columns.map(col => (
-                        <th key={col} style={{ textAlign: 'left', padding: '8px 12px', fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px', borderBottom: '1px solid var(--border)' }}>{col}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {logConfig.rows.map(row => (
-                      <tr key={row.key}>
-                        <td style={{ padding: '10px 12px', fontSize: 13, color: 'var(--text-secondary)', borderBottom: '1px solid var(--border-subtle)' }}>{row.label}</td>
-                        <td style={{ padding: '6px 12px', borderBottom: '1px solid var(--border-subtle)' }}>
-                          {row.unit === 'currency' ? (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                              <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Rp</span>
-                              <FormattedNumberInput
-                                className="input"
-                                allowDecimal={false}
-                                placeholder={row.placeholder || '0'}
-                                disabled={isSubmitted && !isEditingSubmitted}
-                                value={dailyLog[row.key] || ''}
-                                onValueChange={(canonical) => setDailyLog(p => ({ ...p, [row.key]: canonical }))}
-                                style={{ minWidth: 120 }}
-                              />
-                            </div>
-                          ) : (
-                            <input
-                              className="input"
-                              type={row.unit === 'text' ? 'text' : 'number'}
-                              step="any"
-                              placeholder={row.placeholder || '0'}
-                              disabled={isSubmitted && !isEditingSubmitted}
-                              value={dailyLog[row.key] || ''}
-                              onChange={e => setDailyLog(p => ({ ...p, [row.key]: e.target.value }))}
-                              style={{ minWidth: 120 }}
-                            />
-                          )}
-                        </td>
-                        <td style={{ padding: '6px 12px', borderBottom: '1px solid var(--border-subtle)' }}>
-                          <input
-                            className="input"
-                            type="text"
-                            placeholder="Catatan (opsional)"
-                            disabled={isSubmitted && !isEditingSubmitted}
-                            value={dailyLog[`${row.key}_catatan`] || ''}
-                            onChange={e => setDailyLog(p => ({ ...p, [`${row.key}_catatan`]: e.target.value }))}
-                          />
-                        </td>
+                <div className="overflow-x-auto">
+                  <table style={{ width: '100%', minWidth: 540, borderCollapse: 'collapse' }}>
+                    <thead>
+                      <tr>
+                        {logConfig.columns.map(col => (
+                          <th key={col} style={{ textAlign: 'left', padding: '8px 12px', fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px', borderBottom: '1px solid var(--border)' }}>{col}</th>
+                        ))}
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {logConfig.rows.map(row => {
+                        const rawVal = dailyLog[row.key] || '';
+                        const validation =
+                          row.unit === 'text'
+                            ? { valid: true }
+                            : validateDailyInputValue(rawVal, row.unitType, row.label);
+                        const isInvalid = !validation.valid && Boolean(validation.message);
+                        const isDecimalRating = /rating/i.test(row.label);
+                        return (
+                          <tr key={row.key}>
+                            <td style={{ padding: '10px 12px', fontSize: 13, color: 'var(--text-secondary)', borderBottom: '1px solid var(--border-subtle)', verticalAlign: 'top' }}>
+                              <div>{row.label}</div>
+                              {row.unit !== 'text' && (
+                                <div className="text-[11px] text-slate-500 dark:text-neutral-400 mt-0.5">
+                                  {row.unitType === 'CURRENCY'
+                                    ? 'Rupiah'
+                                    : row.unitType === 'INTEGER'
+                                      ? 'Angka bulat'
+                                      : row.unitType === 'PERCENT'
+                                        ? 'Persen (%)'
+                                        : isDecimalRating
+                                          ? 'Skala desimal'
+                                          : 'Desimal (x)'}
+                                </div>
+                              )}
+                            </td>
+                            <td style={{ padding: '6px 12px', borderBottom: '1px solid var(--border-subtle)', verticalAlign: 'top' }}>
+                              {row.unit === 'text' ? (
+                                <input
+                                  className="input"
+                                  type="text"
+                                  placeholder={row.placeholder || ''}
+                                  disabled={isSubmitted && !isEditingSubmitted}
+                                  value={rawVal}
+                                  onChange={e => setDailyLog(p => ({ ...p, [row.key]: e.target.value }))}
+                                  style={{ minWidth: 140 }}
+                                />
+                              ) : row.unitType === 'CURRENCY' ? (
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                  <span style={{ fontSize: 12, color: 'var(--text-muted)', flexShrink: 0 }}>Rp</span>
+                                  <FormattedNumberInput
+                                    className="input"
+                                    allowDecimal={false}
+                                    placeholder={row.placeholder || '0'}
+                                    disabled={isSubmitted && !isEditingSubmitted}
+                                    value={rawVal}
+                                    onValueChange={(canonical) => setDailyLog(p => ({ ...p, [row.key]: canonical }))}
+                                    style={{ minWidth: 120, ...(isInvalid ? { borderColor: '#DC2626' } : {}) }}
+                                  />
+                                </div>
+                              ) : row.unitType === 'INTEGER' ? (
+                                <FormattedNumberInput
+                                  className="input"
+                                  allowDecimal={false}
+                                  placeholder={row.placeholder || '0'}
+                                  disabled={isSubmitted && !isEditingSubmitted}
+                                  value={rawVal}
+                                  onValueChange={(canonical) => setDailyLog(p => ({ ...p, [row.key]: canonical }))}
+                                  style={{ minWidth: 120, ...(isInvalid ? { borderColor: '#DC2626' } : {}) }}
+                                />
+                              ) : row.unitType === 'PERCENT' ? (
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                  <FormattedNumberInput
+                                    className="input"
+                                    allowDecimal={true}
+                                    placeholder={row.placeholder || '0'}
+                                    disabled={isSubmitted && !isEditingSubmitted}
+                                    value={rawVal}
+                                    onValueChange={(canonical) => setDailyLog(p => ({ ...p, [row.key]: canonical }))}
+                                    style={{ minWidth: 110, ...(isInvalid ? { borderColor: '#DC2626' } : {}) }}
+                                  />
+                                  <span style={{ fontSize: 12, color: 'var(--text-muted)', flexShrink: 0 }}>%</span>
+                                </div>
+                              ) : (
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                  <FormattedNumberInput
+                                    className="input"
+                                    allowDecimal={true}
+                                    placeholder={row.placeholder || '0'}
+                                    disabled={isSubmitted && !isEditingSubmitted}
+                                    value={rawVal}
+                                    onValueChange={(canonical) => setDailyLog(p => ({ ...p, [row.key]: canonical }))}
+                                    style={{ minWidth: 110, ...(isInvalid ? { borderColor: '#DC2626' } : {}) }}
+                                  />
+                                  {!isDecimalRating && (
+                                    <span style={{ fontSize: 12, color: 'var(--text-muted)', flexShrink: 0 }}>x</span>
+                                  )}
+                                </div>
+                              )}
+                              {isInvalid && (
+                                <p role="alert" className="text-red-700 dark:text-red-400 text-xs font-medium mt-1">
+                                  {validation.message}
+                                </p>
+                              )}
+                            </td>
+                            <td style={{ padding: '6px 12px', borderBottom: '1px solid var(--border-subtle)', verticalAlign: 'top' }}>
+                              <input
+                                className="input"
+                                type="text"
+                                placeholder="Catatan (opsional)"
+                                disabled={isSubmitted && !isEditingSubmitted}
+                                value={dailyLog[`${row.key}_catatan`] || ''}
+                                onChange={e => setDailyLog(p => ({ ...p, [`${row.key}_catatan`]: e.target.value }))}
+                              />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               )}
             </div>
           )}
@@ -562,18 +731,24 @@ function PostSubmitFeedback({ kpis, onClose }: { kpis: KpiFeedback[]; onClose: (
       <div style={{ display: 'grid', gap: 12 }}>
         {kpis.map(kpi => {
           const color = colors[kpi.status] || '#94A3B8';
+          const unitType = resolveUnitType(kpi.unit, kpi.unitType, kpi.kpi_name);
+          const isUnscored = kpi.status === 'info' || kpi.status === 'neutral' || (kpi.score_kind && kpi.score_kind !== 'scored');
           return (
             <div key={kpi.kpi_name}>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
                 <span style={{ fontSize: 13, color: 'var(--text-primary)' }}>{kpi.kpi_name}</span>
-                <span style={{ fontSize: 13, fontWeight: 700, color }}>{kpi.pct}%</span>
+                <span style={{ fontSize: 13, fontWeight: 700, color }}>
+                  {isUnscored ? (kpi.status_label || 'Info Referensi') : `${kpi.pct}%`}
+                </span>
               </div>
-              <div className="progress-bar">
-                <div className="progress-fill" style={{ width: `${Math.min(kpi.pct, 100)}%`, background: color }} />
-              </div>
+              {!isUnscored && (
+                <div className="progress-bar">
+                  <div className="progress-fill" style={{ width: `${Math.min(kpi.pct, 100)}%`, background: color }} />
+                </div>
+              )}
               <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 3, fontSize: 11, color: 'var(--text-muted)' }}>
-                <span>Aktual: {kpi.actual_value !== null ? (kpi.unit === 'currency' ? formatCurrency(kpi.actual_value) : kpi.actual_value.toLocaleString('id-ID')) : '—'}</span>
-                <span>Target: {kpi.unit === 'currency' ? formatCurrency(kpi.target_value) : kpi.target_value.toLocaleString('id-ID')}</span>
+                <span>Aktual: {kpi.actual_value !== null ? formatMetricValue(kpi.actual_value, unitType, kpi.kpi_name) : '—'}</span>
+                <span>Target: {kpi.target_value > 0 ? (kpi.unit === 'currency' ? formatCurrency(kpi.target_value) : formatMetricValue(kpi.target_value, unitType, kpi.kpi_name)) : 'Belum diisi'}</span>
               </div>
             </div>
           );

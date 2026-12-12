@@ -344,15 +344,152 @@ export function formatIntThousands(digits: string): string {
   return clean.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 }
 
-export function formatNum(val: unknown, unit: string): string {
+export type MetricCategoryType = 'KPI_UTAMA' | 'DAILY_ACTIVITY' | 'OKR' | 'PROJECT' | 'INFO_ONLY';
+export type ScoringDirectionType = 'HIGHER_IS_BETTER' | 'LOWER_IS_BETTER' | 'NO_SCORE';
+export type UnitTypeValue = 'CURRENCY' | 'INTEGER' | 'PERCENT' | 'DECIMAL';
+export type ProjectStatusValue = 'TODO' | 'IN_PROGRESS' | 'DONE';
+
+const VALID_METRIC_CATEGORIES = new Set<string>(['KPI_UTAMA', 'DAILY_ACTIVITY', 'OKR', 'PROJECT', 'INFO_ONLY']);
+const VALID_SCORING_DIRECTIONS = new Set<string>(['HIGHER_IS_BETTER', 'LOWER_IS_BETTER', 'NO_SCORE']);
+const VALID_UNIT_TYPES = new Set<string>(['CURRENCY', 'INTEGER', 'PERCENT', 'DECIMAL']);
+
+export function resolveUnitType(unit?: string | null, unitType?: string | null, kpiName?: string): UnitTypeValue {
+  if (unitType && VALID_UNIT_TYPES.has(unitType)) {
+    return unitType as UnitTypeValue;
+  }
+  const u = (unit || '').toLowerCase();
+  if (u === 'currency') return 'CURRENCY';
+  if (u === 'percent') return 'PERCENT';
+  const name = (kpiName || '').toLowerCase();
+  if (/roas|rating|rasio|ratio/.test(name)) return 'DECIMAL';
+  if (/acos|persentase|%|rate\b/.test(name)) return 'PERCENT';
+  if (/om[sz]et|gmv|spend|biaya|revenue/.test(name)) return 'CURRENCY';
+  return 'INTEGER';
+}
+
+export function resolveMetricCategory(metricCategory?: string | null, kpiName?: string): MetricCategoryType {
+  if (metricCategory && VALID_METRIC_CATEGORIES.has(metricCategory)) {
+    return metricCategory as MetricCategoryType;
+  }
+  const name = (kpiName || '').toLowerCase();
+  if (/spend\s*iklan|iklan\s*spend|spending\s*iklan|biaya\s*marketing/.test(name)) {
+    return 'INFO_ONLY';
+  }
+  return 'KPI_UTAMA';
+}
+
+export function resolveScoringDirection(
+  scoringDirection?: string | null,
+  higherIsBetter?: boolean,
+  metricCategory?: MetricCategoryType
+): ScoringDirectionType {
+  if (metricCategory === 'INFO_ONLY' || metricCategory === 'DAILY_ACTIVITY' || metricCategory === 'PROJECT') {
+    return 'NO_SCORE';
+  }
+  if (scoringDirection && VALID_SCORING_DIRECTIONS.has(scoringDirection)) {
+    return scoringDirection as ScoringDirectionType;
+  }
+  return higherIsBetter === false ? 'LOWER_IS_BETTER' : 'HIGHER_IS_BETTER';
+}
+
+export function formatMetricValue(val: unknown, unitType: UnitTypeValue, kpiName?: string): string {
   const num = parseNum(val);
-  if (unit === 'currency') {
-    return 'Rp ' + num.toLocaleString('id-ID');
+  if (unitType === 'CURRENCY') {
+    return 'Rp ' + Math.round(num).toLocaleString('id-ID');
   }
-  if (unit === 'percent') {
-    return num.toFixed(1) + '%';
+  if (unitType === 'PERCENT') {
+    return num.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%';
   }
-  return num.toLocaleString('id-ID');
+  if (unitType === 'DECIMAL') {
+    if (/rating/i.test(kpiName || '')) {
+      return num.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+    }
+    return num.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + 'x';
+  }
+  return Math.round(num).toLocaleString('id-ID');
+}
+
+export function formatNum(val: unknown, unit: string, unitType?: string | null, kpiName?: string): string {
+  const resolved = resolveUnitType(unit, unitType, kpiName);
+  return formatMetricValue(val, resolved, kpiName);
+}
+
+/** Validate daily sprint numeric inputs against UnitType to block Rupiah/decimals on integer counts. */
+export function validateDailyInputValue(
+  raw: string,
+  unitType: UnitTypeValue,
+  kpiName: string
+): { valid: boolean; severity?: 'error' | 'warning'; message?: string } {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return { valid: true };
+
+  if (unitType === 'INTEGER') {
+    if (/rp/i.test(trimmed)) {
+      return {
+        valid: false,
+        severity: 'error',
+        message: `${kpiName}: jangan masukkan nominal Rupiah (Rp) pada metrik angka bulat (INTEGER).`,
+      };
+    }
+    if (trimmed.includes(',')) {
+      return {
+        valid: false,
+        severity: 'error',
+        message: `${kpiName}: satuan bilangan bulat (INTEGER) tidak boleh memakai koma desimal.`,
+      };
+    }
+    const cleanNoSpaces = trimmed.replace(/\s/g, '');
+    if (cleanNoSpaces.includes('.') && !/^\d{1,3}(\.\d{3})+$/.test(cleanNoSpaces)) {
+      return {
+        valid: false,
+        severity: 'error',
+        message: `${kpiName}: harus angka bulat tanpa angka desimal.`,
+      };
+    }
+    const num = parseNum(trimmed);
+    if (!Number.isFinite(num) || num < 0) {
+      return { valid: false, severity: 'error', message: `${kpiName}: angka tidak boleh negatif.` };
+    }
+    const isReachOrView = /view|jangkauan|reach|follower|impression|impresi|klik|click/i.test(kpiName);
+    if (!isReachOrView) {
+      if (/upload|editing|konten|campaign|affiliator|sku|photoshoot|follow-?up/i.test(kpiName) && num >= 10000) {
+        return {
+          valid: false,
+          severity: 'error',
+          message: `${kpiName}: angka terlalu besar untuk jumlah harian (${Math.round(num).toLocaleString('id-ID')}). Pastikan bukan nominal Rupiah.`,
+        };
+      }
+      if (/order/i.test(kpiName) && num >= 500000) {
+        return {
+          valid: false,
+          severity: 'error',
+          message: `${kpiName}: jumlah order harian terlihat tidak wajar. Pastikan bukan nominal Rupiah (Rp).`,
+        };
+      }
+    }
+    return { valid: true };
+  }
+
+  if (unitType === 'PERCENT') {
+    if (/rp/i.test(trimmed)) {
+      return { valid: false, severity: 'error', message: `${kpiName}: masukkan angka persentase (%), bukan Rupiah.` };
+    }
+    const num = parseNum(trimmed);
+    if (!Number.isFinite(num) || num < 0 || num > 1000) {
+      return {
+        valid: false,
+        severity: 'error',
+        message: `${kpiName}: nilai persentase harus antara 0% sampai 1000%.`,
+      };
+    }
+    return { valid: true };
+  }
+
+  const num = parseNum(trimmed);
+  if (!Number.isFinite(num) || num < 0) {
+    return { valid: false, severity: 'error', message: `${kpiName}: angka tidak boleh negatif.` };
+  }
+  return { valid: true };
 }
 
 export function formatCurrency(val: number): string {
@@ -394,6 +531,85 @@ export function getKpiStatus(pct: number): { label: string; status: KpiStatus; c
   if (pct >= 70) return { label: 'On Track', status: 'on_track', color: 'green' };
   if (pct >= 50) return { label: 'At Risk', status: 'at_risk', color: 'amber' };
   return { label: 'Behind', status: 'behind', color: 'red' };
+}
+
+export type EvaluatedScoreKind = 'info_only' | 'no_target' | 'no_data' | 'scored';
+export type EvaluatedScoreStatus = 'achieved' | 'on_track' | 'at_risk' | 'behind' | 'info' | 'neutral';
+
+export function evaluateMetricScore(params: {
+  actual: number | null | undefined;
+  target: number;
+  metricCategory: MetricCategoryType;
+  scoringDirection: ScoringDirectionType;
+}): {
+  kind: EvaluatedScoreKind;
+  pct: number | null;
+  score: number | null;
+  status: EvaluatedScoreStatus;
+  label: string;
+} {
+  const { actual, target, metricCategory, scoringDirection } = params;
+
+  if (metricCategory === 'INFO_ONLY' || metricCategory === 'DAILY_ACTIVITY' || metricCategory === 'PROJECT' || scoringDirection === 'NO_SCORE') {
+    return {
+      kind: 'info_only',
+      pct: null,
+      score: null,
+      status: 'info',
+      label: 'Info Referensi',
+    };
+  }
+
+  if (!target || target <= 0) {
+    return {
+      kind: 'no_target',
+      pct: null,
+      score: null,
+      status: 'neutral',
+      label: 'Target Belum Diisi',
+    };
+  }
+
+  if (actual === null || actual === undefined || Number.isNaN(actual)) {
+    return {
+      kind: 'no_data',
+      pct: null,
+      score: null,
+      status: 'neutral',
+      label: 'Belum Ada Data',
+    };
+  }
+
+  if (scoringDirection === 'LOWER_IS_BETTER') {
+    const pct = Math.round((actual / target) * 100);
+    if (actual <= target) {
+      return {
+        kind: 'scored',
+        pct,
+        score: 100,
+        status: 'achieved',
+        label: 'Aman (≤ Target)',
+      };
+    }
+    const penaltyScore = Math.max(0, Math.round(((2 * target - actual) / target) * 100));
+    return {
+      kind: 'scored',
+      pct,
+      score: penaltyScore,
+      status: 'behind',
+      label: 'Melebihi Target',
+    };
+  }
+
+  const pct = Math.round((actual / target) * 100);
+  const st = getKpiStatus(pct);
+  return {
+    kind: 'scored',
+    pct,
+    score: pct,
+    status: st.status,
+    label: st.label,
+  };
 }
 
 export function getKpiStatusClass(pct: number): string {
@@ -466,11 +682,17 @@ export function aggregateKpi(
 }
 
 /** Monthly rollup: sum totals (GMV/spend/order); avg ratios (ROAS/rating/aktif). */
-export function getMonthlyAggMode(unit: string, kpiName: string, autoAggregation?: string | null): 'sum' | 'avg' {
+export function getMonthlyAggMode(
+  unit: string,
+  kpiName: string,
+  autoAggregation?: string | null,
+  unitType?: string | null
+): 'sum' | 'avg' {
   if (autoAggregation === 'avg' || autoAggregation === 'sum') return autoAggregation;
+  if (unitType === 'DECIMAL' || unitType === 'PERCENT') return 'avg';
   if (unit === 'percent') return 'avg';
   const name = (kpiName || '').toLowerCase();
-  if (/roas|rating|score/.test(name)) return 'avg';
+  if (/roas|rating|score|acos/.test(name)) return 'avg';
   if (/campaign\s*aktif|affiliator\s*aktif/.test(name)) return 'avg';
   if (unit === 'number' && /aktif/.test(name) && !/baru/.test(name)) return 'avg';
   return 'sum';
@@ -482,33 +704,43 @@ export function rollupMonthlyValues(values: number[], mode: 'sum' | 'avg'): numb
   return mode === 'avg' ? sum / values.length : sum;
 }
 
-export type AutoSumFormula = 'omzet' | 'all_currency' | 'all_number' | 'by_role' | 'custom';
+export type AutoSumFormula = 'omzet' | 'all_currency' | 'all_number' | 'by_role' | 'custom' | 'aggregate_target';
 
 export interface AutoSumConfig {
   formula: AutoSumFormula;
   kpi_names: string;
   auto_source_role?: string | null;
+  target_code?: string;
 }
 
 /** Parse auto_sum config from kpi_item.platform JSON. Default: omzet (name /^om[sz]et/i). */
 export function parseAutoSumConfig(platform: string | null | undefined, autoSourceRole?: string | null): AutoSumConfig {
   let formula: AutoSumFormula = 'omzet';
   let kpi_names = '';
+  let target_code = '';
   if (platform) {
     try {
-      const parsed = JSON.parse(platform) as { formula?: string; kpi_names?: string };
+      const parsed = JSON.parse(platform) as { formula?: string; kpi_names?: string; target_code?: string };
       const f = (parsed.formula || '').trim();
-      if (f === 'all_currency' || f === 'all_number' || f === 'by_role' || f === 'custom' || f === 'omzet') {
+      if (
+        f === 'all_currency' ||
+        f === 'all_number' ||
+        f === 'by_role' ||
+        f === 'custom' ||
+        f === 'omzet' ||
+        f === 'aggregate_target'
+      ) {
         formula = f;
       } else if (f) {
         formula = 'all_currency';
       }
       kpi_names = parsed.kpi_names || '';
+      target_code = (parsed.target_code || '').trim();
     } catch {
       // platform may be a plain marketplace string (shopee/tiktok) — keep default omzet
     }
   }
-  return { formula, kpi_names, auto_source_role: autoSourceRole };
+  return { formula, kpi_names, auto_source_role: autoSourceRole, ...(target_code ? { target_code } : {}) };
 }
 
 export interface AutoSumSourceRow {
@@ -517,6 +749,7 @@ export interface AutoSumSourceRow {
   unit: string;
   category: string;
   auto_source_role?: string | null;
+  aggregateTargetCode?: string | null;
 }
 
 /** Select which KPI rows feed an auto_sum KPI (single source of truth). */
@@ -524,8 +757,17 @@ export function selectAutoSumSources<T extends AutoSumSourceRow>(
   sources: T[],
   config: AutoSumConfig
 ): T[] {
-  const daily = sources.filter((s) => s.category === 'auto_daily_log');
   const formula = config.formula || 'omzet';
+  const targetCode = (config.target_code || '').trim().toUpperCase();
+
+  if (formula === 'aggregate_target' || targetCode) {
+    const code = targetCode || 'TOTAL_KONTEN_PUBLISH';
+    return sources.filter(
+      (s) => s.category !== 'auto_sum' && (s.aggregateTargetCode || '').trim().toUpperCase() === code
+    );
+  }
+
+  const daily = sources.filter((s) => s.category === 'auto_daily_log');
 
   if (formula === 'all_currency') {
     return daily.filter((s) => s.unit === 'currency');

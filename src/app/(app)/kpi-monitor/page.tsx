@@ -2,7 +2,21 @@
 
 import { useState, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { getCurrentWeek, getWeekOptions, formatNum, getKpiStatusClass, getBusinessDateISO, getProgressColor } from '@/lib/utils';
+import {
+  getCurrentWeek,
+  getWeekOptions,
+  getBusinessDateISO,
+  formatMetricValue,
+  evaluateMetricScore,
+  resolveMetricCategory,
+  resolveScoringDirection,
+  resolveUnitType,
+  type MetricCategoryType,
+  type ScoringDirectionType,
+  type UnitTypeValue,
+  type EvaluatedScoreStatus,
+} from '@/lib/utils';
+import SearchableSelect from '@/components/ui/SearchableSelect';
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend, CartesianGrid } from 'recharts';
 
 interface KpiData {
@@ -10,10 +24,16 @@ interface KpiData {
   kpi_name: string;
   unit: string;
   category: string;
+  metricCategory?: MetricCategoryType;
+  scoringDirection?: ScoringDirectionType;
+  unitType?: UnitTypeValue;
+  aggregateTargetCode?: string | null;
   target_value: number;
   actual_value: number | null;
   pct: number;
   effective_pct?: number;
+  score_kind?: 'info_only' | 'no_target' | 'no_data' | 'scored';
+  score_label?: string;
   higher_is_better?: boolean;
   status: string;
   status_label: string;
@@ -22,6 +42,62 @@ interface KpiData {
   pace_label?: string;
   expected_pct?: number;
   required_daily?: number;
+}
+
+type LayerFilter = 'KPI_CORE' | 'DAILY_ACTIVITY' | 'OKR_PROJECT' | 'ALL';
+
+const LAYER_FILTER_OPTIONS: { value: LayerFilter; label: string }[] = [
+  { value: 'KPI_CORE', label: 'KPI Utama & Info' },
+  { value: 'DAILY_ACTIVITY', label: 'Daily Activity' },
+  { value: 'OKR_PROJECT', label: 'OKR & Project' },
+  { value: 'ALL', label: 'Semua Layer' },
+];
+
+function matchesLayerFilter(kpi: KpiData, filter: LayerFilter): boolean {
+  if (filter === 'ALL') return true;
+  const cat = resolveMetricCategory(kpi.metricCategory, kpi.kpi_name);
+  if (filter === 'KPI_CORE') return cat === 'KPI_UTAMA' || cat === 'INFO_ONLY';
+  if (filter === 'DAILY_ACTIVITY') return cat === 'DAILY_ACTIVITY';
+  if (filter === 'OKR_PROJECT') return cat === 'OKR' || cat === 'PROJECT';
+  return true;
+}
+
+function evaluateKpiMonitorRow(kpi: KpiData) {
+  const metricCategory = resolveMetricCategory(kpi.metricCategory, kpi.kpi_name);
+  const higherIsBetter = kpi.higher_is_better !== false && kpi.scoringDirection !== 'LOWER_IS_BETTER';
+  const scoringDirection = resolveScoringDirection(kpi.scoringDirection, higherIsBetter, metricCategory);
+  const unitType = resolveUnitType(kpi.unit, kpi.unitType, kpi.kpi_name);
+  const evaluation = evaluateMetricScore({
+    actual: kpi.actual_value,
+    target: kpi.target_value,
+    metricCategory,
+    scoringDirection,
+  });
+  return { metricCategory, scoringDirection, unitType, evaluation };
+}
+
+function progressColorForStatus(status: EvaluatedScoreStatus): string {
+  if (status === 'achieved') return '#10B981';
+  if (status === 'on_track') return '#22C55E';
+  if (status === 'at_risk') return '#F59E0B';
+  if (status === 'behind') return '#EF4444';
+  return '#64748B';
+}
+
+function badgeClassForStatus(status: EvaluatedScoreStatus): string {
+  if (status === 'achieved') return 'status-achieved';
+  if (status === 'on_track') return 'status-on-track';
+  if (status === 'at_risk') return 'status-at-risk';
+  if (status === 'behind') return 'status-behind';
+  return '';
+}
+
+function layerBadgeLabel(cat: MetricCategoryType): string {
+  if (cat === 'INFO_ONLY') return 'Info';
+  if (cat === 'DAILY_ACTIVITY') return 'Activity';
+  if (cat === 'OKR') return 'OKR';
+  if (cat === 'PROJECT') return 'Project';
+  return 'KPI Utama';
 }
 
 interface Brand { id: string; name: string; }
@@ -42,6 +118,7 @@ function KpiMonitorContent() {
   const [user, setUser] = useState<{ role: string; brand_id: string | null; brand_name: string | null } | null>(null);
   const [brands, setBrands] = useState<Brand[]>([]);
   const [selectedBrand, setSelectedBrand] = useState<string>(urlBrandId);
+  const [layerFilter, setLayerFilter] = useState<LayerFilter>('KPI_CORE');
   const [view, setView] = useState<'today' | 'week'>('week');
   const [pageTab, setPageTab] = useState<'monitor' | 'trend'>('monitor');
   const [kpis, setKpis] = useState<KpiData[]>([]);
@@ -98,8 +175,8 @@ function KpiMonitorContent() {
       weeksToFetch.map(w =>
         fetch(`/api/kpi-monitor?brand_id=${selectedBrand}&week_start=${w.week_start}&week_end=${w.week_end}&week_label=${encodeURIComponent(w.week_label)}`)
           .then(r => r.json())
-          .then(d => ({ week_label: w.week_label, kpis: d.kpis || [] }))
-          .catch(() => ({ week_label: w.week_label, kpis: [] }))
+          .then(d => ({ week_label: w.week_label, kpis: (d.kpis || []) as KpiData[] }))
+          .catch(() => ({ week_label: w.week_label, kpis: [] as KpiData[] }))
       )
     ).then(results => {
       // Build trend data
@@ -107,8 +184,11 @@ function KpiMonitorContent() {
       const points: TrendPoint[] = results.map(r => {
         const point: TrendPoint = { week_label: r.week_label.replace(/\[.*?\]/, '').trim() };
         r.kpis.forEach((k: KpiData) => {
+          if (!matchesLayerFilter(k, layerFilter)) return;
+          const { evaluation } = evaluateKpiMonitorRow(k);
+          if (evaluation.kind !== 'scored' || evaluation.score === null) return;
           allKpiNames.add(k.kpi_name);
-          point[k.kpi_name] = k.effective_pct ?? k.pct;
+          point[k.kpi_name] = evaluation.score;
         });
         return point;
       });
@@ -116,21 +196,43 @@ function KpiMonitorContent() {
       setTrendKpiNames(Array.from(allKpiNames));
       setTrendLoading(false);
     });
-  }, [pageTab, selectedBrand]);
+  }, [pageTab, selectedBrand, layerFilter]);
 
   const isOwner = user && ['owner', 'admin'].includes(user.role);
+  const filteredKpis = kpis.filter((k) => matchesLayerFilter(k, layerFilter));
+  const evaluatedKpis = filteredKpis.map((kpi) => ({ kpi, ...evaluateKpiMonitorRow(kpi) }));
+  const scoredRows = evaluatedKpis.filter((row) => row.evaluation.kind === 'scored');
+
+  function csvCell(val: unknown): string {
+    const s = String(val ?? '');
+    return `"${s.replace(/"/g, '""')}"`;
+  }
 
   function exportCSV() {
-    const rows = [['KPI', 'Target', 'Aktual', 'Pencapaian (%)', 'Score efektif (%)', 'Status']];
-    kpis.forEach(k => {
-      rows.push([k.kpi_name, String(k.target_value), String(k.actual_value ?? ''), String(k.pct), String(k.effective_pct ?? k.pct), k.status_label]);
+    const rows = [['KPI', 'Layer', 'Target', 'Aktual', 'Pencapaian (%)', 'Score Efektif (%)', 'Status']];
+    evaluatedKpis.forEach(({ kpi, metricCategory, unitType, evaluation }) => {
+      const targetStr = kpi.target_value > 0 ? formatMetricValue(kpi.target_value, unitType, kpi.kpi_name) : '—';
+      const actualStr = kpi.actual_value !== null ? formatMetricValue(kpi.actual_value, unitType, kpi.kpi_name) : '—';
+      const pctStr = evaluation.kind === 'scored' && evaluation.pct !== null ? String(evaluation.pct) : '—';
+      const scoreStr = evaluation.kind === 'scored' && evaluation.score !== null ? String(evaluation.score) : '—';
+      rows.push([
+        kpi.kpi_name,
+        layerBadgeLabel(metricCategory),
+        targetStr,
+        actualStr,
+        pctStr,
+        scoreStr,
+        evaluation.label,
+      ]);
     });
-    const csv = rows.map(r => r.join(',')).join('\n');
-    const blob = new Blob([csv], { type: 'text/csv' });
+    const csv = '\uFEFF' + rows.map((r) => r.map(csvCell).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a'); a.href = url;
+    const a = document.createElement('a');
+    a.href = url;
     a.download = `KPI_${selectedBrand}_${week.week_label.replace(/\s/g, '_')}.csv`;
     a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   const TREND_COLORS = ['#F59E0B', '#10B981', '#3B82F6', '#EF4444', '#8B5CF6', '#EC4899', '#06B6D4', '#84CC16'];
@@ -143,21 +245,43 @@ function KpiMonitorContent() {
           <p style={{ color: 'var(--text-secondary)', fontSize: 14 }}>{week.week_label}</p>
         </div>
 
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+        <div className="flex flex-wrap gap-2.5 items-center w-full lg:w-auto">
           {/* Brand selector (owner) */}
           {isOwner && brands.length > 0 && (
-            <select className="input" style={{ width: 'auto' }} value={selectedBrand} onChange={e => setSelectedBrand(e.target.value)}>
-              <option value="">Semua Brand</option>
-              {brands.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
-            </select>
+            <div className="w-full sm:w-48">
+              <SearchableSelect
+                options={brands.map(b => ({ value: b.id, label: b.name }))}
+                value={selectedBrand}
+                onChange={setSelectedBrand}
+                placeholder="Pilih Brand..."
+                searchPlaceholder="Cari brand..."
+              />
+            </div>
           )}
+
+          {/* Layer filter */}
+          <div className="w-full sm:w-48">
+            <SearchableSelect
+              options={LAYER_FILTER_OPTIONS}
+              value={layerFilter}
+              onChange={(val) => setLayerFilter((val as LayerFilter) || 'KPI_CORE')}
+              placeholder="Filter Layer..."
+              searchPlaceholder="Cari layer..."
+            />
+          </div>
 
           {pageTab === 'monitor' && (
             <>
               {/* Week selector */}
-              <select className="input" style={{ width: 'auto' }} value={selectedWeekLabel} onChange={e => setSelectedWeekLabel(e.target.value)}>
-                {weekOptions.map(w => <option key={w.week_label} value={w.week_label}>{w.week_label}</option>)}
-              </select>
+              <div className="w-full sm:w-64">
+                <SearchableSelect
+                  options={weekOptions.map(w => ({ value: w.week_label, label: w.week_label }))}
+                  value={selectedWeekLabel}
+                  onChange={(val) => { if (val) setSelectedWeekLabel(val); }}
+                  placeholder="Pilih Minggu..."
+                  searchPlaceholder="Cari minggu..."
+                />
+              </div>
 
               {/* View toggle */}
               <div style={{ display: 'flex', gap: 4, background: 'var(--bg-surface)', padding: 3, borderRadius: 8, border: '1px solid var(--border)' }}>
@@ -203,13 +327,13 @@ function KpiMonitorContent() {
                 </div>
               )}
 
-              {/* Summary Cards */}
+              {/* Summary Cards (count ONLY score_kind === 'scored' rows) */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 12, marginBottom: 24 }}>
                 {[
-                  { label: 'KPI Achieved', count: kpis.filter(k => k.status === 'achieved').length, color: '#10B981' },
-                  { label: 'On Track', count: kpis.filter(k => k.status === 'on_track').length, color: '#22C55E' },
-                  { label: 'At Risk', count: kpis.filter(k => k.status === 'at_risk').length, color: '#F59E0B' },
-                  { label: 'Behind', count: kpis.filter(k => k.status === 'behind').length, color: '#EF4444' },
+                  { label: 'KPI Achieved', count: scoredRows.filter(r => r.evaluation.status === 'achieved').length, color: '#10B981' },
+                  { label: 'On Track', count: scoredRows.filter(r => r.evaluation.status === 'on_track').length, color: '#22C55E' },
+                  { label: 'At Risk', count: scoredRows.filter(r => r.evaluation.status === 'at_risk').length, color: '#F59E0B' },
+                  { label: 'Behind', count: scoredRows.filter(r => r.evaluation.status === 'behind').length, color: '#EF4444' },
                 ].map(s => (
                   <div key={s.label} style={{ padding: '14px 16px', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 10, textAlign: 'center' }}>
                     <div style={{ fontSize: 28, fontWeight: 700, color: s.color }}>{s.count}</div>
@@ -220,11 +344,16 @@ function KpiMonitorContent() {
 
               {/* KPI Table */}
               <div className="card" style={{ marginBottom: 24 }}>
-                <h3 style={{ fontSize: 14, fontWeight: 600, marginBottom: 16 }}>
-                  Tabel KPI {view === 'today' ? 'Hari Ini' : 'Mingguan'}
-                </h3>
-                <div style={{ overflowX: 'auto' }}>
-                  <table className="table">
+                <div className="flex items-center justify-between flex-wrap gap-2 mb-4">
+                  <h3 style={{ fontSize: 14, fontWeight: 600 }}>
+                    Tabel KPI {view === 'today' ? 'Hari Ini' : 'Mingguan'}
+                  </h3>
+                  <span className="text-xs text-slate-500 dark:text-neutral-400">
+                    Menampilkan {evaluatedKpis.length} metrik ({LAYER_FILTER_OPTIONS.find(o => o.value === layerFilter)?.label})
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="table" style={{ minWidth: 720 }}>
                     <thead>
                       <tr>
                         <th>KPI</th>
@@ -236,36 +365,62 @@ function KpiMonitorContent() {
                       </tr>
                     </thead>
                     <tbody>
-                      {kpis.length === 0 ? (
-                        <tr><td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 32 }}>Belum ada data KPI. Pastikan target sudah diset dan sprint sudah disubmit.</td></tr>
-                      ) : kpis.map(kpi => {
-                        const eff = kpi.effective_pct ?? kpi.pct;
-                        const barColor = getProgressColor(eff);
+                      {evaluatedKpis.length === 0 ? (
+                        <tr><td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 32 }}>Belum ada data KPI untuk layer ini. Pastikan target sudah diset dan sprint sudah disubmit.</td></tr>
+                      ) : evaluatedKpis.map(({ kpi, metricCategory, scoringDirection, unitType, evaluation }) => {
+                        const barColor = progressColorForStatus(evaluation.status);
                         const paceBehind = kpi.pace_status === 'behind_pace';
+                        const isScored = evaluation.kind === 'scored';
                         return (
                           <tr key={kpi.kpi_item_id}>
                             <td>
                               <div style={{ fontWeight: 500 }}>{kpi.kpi_name}</div>
-                              <div style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'capitalize' }}>
-                                {kpi.category.replace('_', ' ')}
-                                {kpi.higher_is_better === false ? ' · lower better' : ''}
+                              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 2 }}>
+                                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                                  {layerBadgeLabel(metricCategory)}
+                                </span>
+                                {scoringDirection === 'LOWER_IS_BETTER' && (
+                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-300 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800">
+                                    ↓ Lower Better
+                                  </span>
+                                )}
                               </div>
                             </td>
-                            <td style={{ fontWeight: 500 }}>{formatNum(kpi.target_value, kpi.unit)}</td>
-                            <td>
-                              <span style={{ fontWeight: 500 }}>{kpi.actual_value !== null ? formatNum(kpi.actual_value, kpi.unit) : '—'}</span>
+                            <td style={{ fontWeight: 500, whiteSpace: 'nowrap' }}>
+                              {kpi.target_value > 0
+                                ? formatMetricValue(kpi.target_value, unitType, kpi.kpi_name)
+                                : <span className="text-xs text-slate-500 dark:text-neutral-400">—</span>}
+                            </td>
+                            <td style={{ whiteSpace: 'nowrap' }}>
+                              <span style={{ fontWeight: 500 }}>
+                                {kpi.actual_value !== null ? formatMetricValue(kpi.actual_value, unitType, kpi.kpi_name) : '—'}
+                              </span>
                               {kpi.is_from_weekly_report && <span style={{ fontSize: 10, color: 'var(--blue)', marginLeft: 4, fontWeight: 600 }}>WR</span>}
                             </td>
                             <td>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                <div className="progress-bar" style={{ width: 80 }}>
-                                  <div className="progress-fill" style={{ width: `${Math.min(eff, 100)}%`, background: barColor }} />
+                              {evaluation.kind === 'info_only' ? (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium bg-slate-100 text-slate-700 border border-slate-300 dark:bg-neutral-800 dark:text-neutral-300 dark:border-neutral-700">
+                                  Info Referensi
+                                </span>
+                              ) : evaluation.kind === 'no_target' ? (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium bg-slate-100 text-slate-600 border border-slate-300 dark:bg-neutral-800 dark:text-neutral-400 dark:border-neutral-700">
+                                  Target Belum Diisi
+                                </span>
+                              ) : evaluation.kind === 'no_data' ? (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium bg-slate-100 text-slate-600 border border-slate-300 dark:bg-neutral-800 dark:text-neutral-400 dark:border-neutral-700">
+                                  Belum Ada Data
+                                </span>
+                              ) : (
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                  <div className="progress-bar" style={{ width: 80 }}>
+                                    <div className="progress-fill" style={{ width: `${Math.min(evaluation.score ?? 0, 100)}%`, background: barColor }} />
+                                  </div>
+                                  <span style={{ fontWeight: 600, fontSize: 13 }}>{evaluation.pct}%</span>
                                 </div>
-                                <span style={{ fontWeight: 600, fontSize: 13 }}>{kpi.pct}%</span>
-                              </div>
+                              )}
                             </td>
                             <td>
-                              {view === 'today' || !kpi.pace_label || kpi.pace_status === 'n_a' ? (
+                              {!isScored || view === 'today' || !kpi.pace_label || kpi.pace_status === 'n_a' ? (
                                 <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>—</span>
                               ) : (
                                 <div>
@@ -274,7 +429,7 @@ function KpiMonitorContent() {
                                   </span>
                                   {paceBehind && kpi.required_daily != null && kpi.required_daily > 0 && (
                                     <div style={{ fontSize: 10, color: 'var(--red)', marginTop: 4 }}>
-                                      Butuh {formatNum(kpi.required_daily, kpi.unit)}/hari
+                                      Butuh {formatMetricValue(kpi.required_daily, unitType, kpi.kpi_name)}/hari
                                     </div>
                                   )}
                                   {typeof kpi.expected_pct === 'number' && kpi.expected_pct > 0 && (
@@ -284,7 +439,13 @@ function KpiMonitorContent() {
                               )}
                             </td>
                             <td>
-                              <span className={`badge ${getKpiStatusClass(eff)}`}>{kpi.status_label}</span>
+                              {isScored ? (
+                                <span className={`badge ${badgeClassForStatus(evaluation.status)}`}>{evaluation.label}</span>
+                              ) : (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium bg-slate-100 text-slate-700 border border-slate-300 dark:bg-neutral-800 dark:text-neutral-300 dark:border-neutral-700">
+                                  {evaluation.label}
+                                </span>
+                              )}
                             </td>
                           </tr>
                         );

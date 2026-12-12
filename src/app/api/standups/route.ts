@@ -3,6 +3,7 @@ import { getIronSession } from 'iron-session';
 import { cookies } from 'next/headers';
 import { prisma } from '@/lib/prisma';
 import { sessionOptions, SessionData } from '@/lib/session';
+import { resolveUnitType, validateDailyInputValue } from '@/lib/utils';
 
 export async function GET(req: NextRequest) {
   const session = await getIronSession<SessionData>(await cookies(), sessionOptions);
@@ -70,6 +71,49 @@ export async function POST(req: NextRequest) {
 
   // Normalize standup_date to UTC midnight to avoid timezone mismatches
   const standupDate = new Date(data.standup_date + 'T00:00:00.000Z');
+
+  // Validate sore daily_log numeric inputs against KPI UnitType
+  if (
+    data.session === 'sore' &&
+    data.daily_log &&
+    typeof data.daily_log === 'object' &&
+    !Array.isArray(data.daily_log)
+  ) {
+    const activeKpis = await prisma.kpiItem.findMany({
+      where: { is_active: true },
+      select: { id: true, name: true, unit: true, unitType: true, auto_source: true },
+    });
+
+    const kpiBySource = new Map<string, { name: string; unit: string; unitType: string }>();
+    for (const k of activeKpis) {
+      if (k.auto_source) kpiBySource.set(k.auto_source, k);
+      kpiBySource.set(`custom_${k.id}`, k);
+    }
+
+    for (const [key, val] of Object.entries(data.daily_log as Record<string, unknown>)) {
+      if (
+        key.endsWith('_catatan') ||
+        key.endsWith('_status') ||
+        key.startsWith('status_') ||
+        key === 'status'
+      ) {
+        continue;
+      }
+      if (val === '' || val === null || val === undefined || typeof val === 'boolean' || typeof val === 'object') {
+        continue;
+      }
+      const kpi = kpiBySource.get(key);
+      if (!kpi) continue;
+      const v = validateDailyInputValue(
+        String(val),
+        resolveUnitType(kpi.unit, kpi.unitType, kpi.name),
+        kpi.name
+      );
+      if (!v.valid && v.severity === 'error') {
+        return NextResponse.json({ error: v.message }, { status: 400 });
+      }
+    }
+  }
 
   // Check if there's an existing submitted standup - only BM and Owner can edit submitted standups
   const existingStandup = await prisma.standup.findUnique({

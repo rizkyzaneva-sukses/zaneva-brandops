@@ -71,6 +71,33 @@ enum KpiPlatform {
   tokopedia
 }
 
+enum MetricCategory {
+  KPI_UTAMA
+  DAILY_ACTIVITY
+  OKR
+  PROJECT
+  INFO_ONLY
+}
+
+enum ScoringDirection {
+  HIGHER_IS_BETTER
+  LOWER_IS_BETTER
+  NO_SCORE
+}
+
+enum UnitType {
+  CURRENCY
+  INTEGER
+  PERCENT
+  DECIMAL
+}
+
+enum ProjectStatus {
+  TODO
+  IN_PROGRESS
+  DONE
+}
+
 model User {
   id         String   @id @default(cuid())
   email      String   @unique
@@ -110,6 +137,8 @@ model Brand {
   kpi_annual_targets KpiAnnualTarget[]
   kpi_snapshots KpiDailySnapshot[]
   standup_configs StandupConfig[]
+  okr_entries   OkrEntry[]
+  project_entries ProjectEntry[]
 }
 
 model Standup {
@@ -228,27 +257,34 @@ model MonthlyReport {
 }
 
 model KpiItem {
-  id                String         @id @default(cuid())
-  name              String
-  category          KpiCategory
-  auto_source_role  String?
-  auto_source       String?
-  auto_aggregation  KpiAggregation @default(sum)
-  unit              KpiUnit        @default(number)
-  platform          String?
-  order_num         Int            @default(0)
-  is_active         Boolean        @default(true)
-  higher_is_better  Boolean        @default(true)
-  description       String?
-  created_at        DateTime       @default(now())
-  updated_at        DateTime       @updatedAt
+  id                  String           @id @default(cuid())
+  name                String
+  category            KpiCategory
+  auto_source_role    String?
+  auto_source         String?
+  auto_aggregation    KpiAggregation   @default(sum)
+  unit                KpiUnit          @default(number)
+  platform            String?
+  order_num           Int              @default(0)
+  is_active           Boolean          @default(true)
+  higher_is_better    Boolean          @default(true)
+  description         String?
+  metricCategory      MetricCategory   @default(KPI_UTAMA)
+  scoringDirection    ScoringDirection @default(HIGHER_IS_BETTER)
+  unitType            UnitType         @default(INTEGER)
+  aggregateTargetCode String?
+  created_at          DateTime         @default(now())
+  updated_at          DateTime         @updatedAt
 
-  brand_configs KpiBrandConfig[]
-  weekly_targets KpiWeeklyTarget[]
-  annual_targets KpiAnnualTarget[]
+  brand_configs   KpiBrandConfig[]
+  weekly_targets  KpiWeeklyTarget[]
+  annual_targets  KpiAnnualTarget[]
   daily_snapshots KpiDailySnapshot[]
+  okr_entries     OkrEntry[]
+  project_entries ProjectEntry[]
 
   @@index([is_active])
+  @@index([metricCategory])
 }
 
 model KpiBrandConfig {
@@ -380,4 +416,51 @@ model ArchivedYear {
   archived_at DateTime @default(now())
   notes       String?  @db.Text
   updated_at  DateTime @updatedAt
+}
+
+model OkrEntry {
+  id          String   @id @default(cuid())
+  brand_id    String
+  brand_name  String
+  year        Int
+  quarter     String
+  objective   String
+  key_result  String
+  kpi_item_id String?
+  unit_type   UnitType @default(INTEGER)
+  target      Float    @default(0)
+  actual      Float    @default(0)
+  owner_name  String   @default("")
+  due_date    String?
+  notes       String?  @db.Text
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  brand    Brand    @relation(fields: [brand_id], references: [id])
+  kpi_item KpiItem? @relation(fields: [kpi_item_id], references: [id], onDelete: SetNull)
+
+  @@index([brand_id, year, quarter])
+}
+
+model ProjectEntry {
+  id          String        @id @default(cuid())
+  brand_id    String
+  brand_name  String
+  year        Int
+  month_year  String?
+  name        String
+  deliverable String        @default("")
+  status      ProjectStatus @default(TODO)
+  owner_name  String        @default("")
+  deadline    String?
+  kpi_item_id String?
+  notes       String?       @db.Text
+  created_at  DateTime      @default(now())
+  updated_at  DateTime      @updatedAt
+
+  brand    Brand    @relation(fields: [brand_id], references: [id])
+  kpi_item KpiItem? @relation(fields: [kpi_item_id], references: [id], onDelete: SetNull)
+
+  @@index([brand_id, year])
+  @@index([brand_id, status])
 }

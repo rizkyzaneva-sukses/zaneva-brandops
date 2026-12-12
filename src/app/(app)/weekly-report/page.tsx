@@ -4,25 +4,32 @@ import { useState, useEffect } from 'react';
 import { Download, Presentation } from 'lucide-react';
 import BulletPointsInput from '@/components/reports/BulletPointsInput';
 import FormattedNumberInput from '@/components/ui/FormattedNumberInput';
+import SearchableSelect from '@/components/ui/SearchableSelect';
 import ReportDeckModal, { type LiveMeetingActionInput } from '@/components/reports/ReportDeckModal';
 import { exportWeeklyPptx } from '@/lib/exportPptx';
 import {
   getWeekOptions,
-  formatNum,
   parseNum,
+  hasNumericValue,
   formatDateShort,
-  calcPct,
-  calcEffectivePct,
-  getKpiStatusClass,
   aggregateKpi,
   parseAutoSumConfig,
   selectAutoSumSources,
   sumAutoSumActuals,
+  evaluateMetricScore,
+  formatMetricValue,
+  resolveMetricCategory,
+  resolveScoringDirection,
+  resolveUnitType,
   createActionItem,
   normalizeActionItems,
   type ActionItem,
   type ActionItemSource,
   type ActionItemStatus,
+  type MetricCategoryType,
+  type ScoringDirectionType,
+  type UnitTypeValue,
+  type EvaluatedScoreStatus,
 } from '@/lib/utils';
 
 interface KpiEntry {
@@ -40,6 +47,84 @@ interface KpiEntry {
   higher_is_better?: boolean;
   auto_source_role?: string | null;
   auto_sum_platform?: string | null;
+  metricCategory?: MetricCategoryType;
+  scoringDirection?: ScoringDirectionType;
+  unitType?: UnitTypeValue;
+  aggregateTargetCode?: string | null;
+}
+
+function resolveKpiEntryMeta(entry: KpiEntry) {
+  const metricCategory = resolveMetricCategory(entry.metricCategory, entry.kpi_name);
+  const higherIsBetter = entry.higher_is_better !== false && entry.scoringDirection !== 'LOWER_IS_BETTER';
+  const scoringDirection = resolveScoringDirection(entry.scoringDirection, higherIsBetter, metricCategory);
+  const unitType = resolveUnitType(entry.unit, entry.unitType, entry.kpi_name);
+  return { metricCategory, higherIsBetter, scoringDirection, unitType };
+}
+
+function evaluateKpiEntry(entry: KpiEntry) {
+  const meta = resolveKpiEntryMeta(entry);
+  const actualNum = hasNumericValue(entry.actual) ? parseNum(entry.actual) : null;
+  const targetNum = parseNum(entry.target);
+  const evaluation = evaluateMetricScore({
+    actual: actualNum,
+    target: targetNum,
+    metricCategory: meta.metricCategory,
+    scoringDirection: meta.scoringDirection,
+  });
+  return { meta, evaluation };
+}
+
+function badgeClassForStatus(status: EvaluatedScoreStatus): string {
+  if (status === 'achieved') return 'status-achieved';
+  if (status === 'on_track') return 'status-on-track';
+  if (status === 'at_risk') return 'status-at-risk';
+  if (status === 'behind') return 'status-behind';
+  return '';
+}
+
+function recalculateAutoSumRows(entries: KpiEntry[]): KpiEntry[] {
+  const next = [...entries];
+  for (let i = 0; i < next.length; i++) {
+    const entry = next[i];
+    if (entry.category !== 'auto_sum' || entry.is_overridden) continue;
+    const rawConfig = parseAutoSumConfig(entry.auto_sum_platform, entry.auto_source_role);
+    const sumConfig =
+      /total\s*konten\s*publish/i.test(entry.kpi_name) && rawConfig.formula === 'omzet' && !rawConfig.target_code
+        ? {
+            ...rawConfig,
+            formula: 'aggregate_target' as const,
+            target_code: entry.aggregateTargetCode || 'TOTAL_KONTEN_PUBLISH',
+          }
+        : rawConfig;
+    const sourceMeta = selectAutoSumSources(
+      next.map((e) => ({
+        kpi_item_id: e.kpi_item_id,
+        kpi_name: e.kpi_name,
+        unit: e.unit,
+        category: e.category,
+        auto_source_role: e.auto_source_role,
+        aggregateTargetCode: e.aggregateTargetCode,
+      })),
+      sumConfig
+    );
+    const sourceIds = new Set(sourceMeta.map((s) => s.kpi_item_id));
+    const total = sumAutoSumActuals(next.filter((e) => sourceIds.has(e.kpi_item_id)));
+    const meta = resolveKpiEntryMeta(entry);
+    const ev = evaluateMetricScore({
+      actual: total,
+      target: parseNum(entry.target),
+      metricCategory: meta.metricCategory,
+      scoringDirection: meta.scoringDirection,
+    });
+    next[i] = {
+      ...entry,
+      actual: String(total),
+      pct: ev.pct ?? 0,
+      score: ev.score ?? 0,
+      is_auto: true,
+    };
+  }
+  return next;
 }
 interface WeeklyReport {
   id: string;
@@ -219,6 +304,10 @@ export default function WeeklyReportPage() {
         auto_aggregation: string;
         platform?: string | null;
         higher_is_better?: boolean;
+        metricCategory?: string | null;
+        scoringDirection?: string | null;
+        unitType?: string | null;
+        aggregateTargetCode?: string | null;
       };
     };
 
@@ -230,24 +319,35 @@ export default function WeeklyReportPage() {
     }));
 
     // Auto-aggregate daily_log KPIs via shared aggregateKpi (parseNum + skip empty)
-    const entries: KpiEntry[] = (configs as ConfigRow[]).map((c) => {
+    let entries: KpiEntry[] = (configs as ConfigRow[]).map((c) => {
       const target = targets.find((t: { kpi_item_id: string; target_value: number }) => t.kpi_item_id === c.kpi_item_id);
       let actual = '';
       let isAuto = false;
 
       if (c.kpi_item.category === 'auto_daily_log') {
-        const val = aggregateKpi(standupRows, c.kpi_item, weekData.week_start, weekData.week_end);
+        const val = aggregateKpi(
+          standupRows,
+          { ...c.kpi_item, auto_source: c.kpi_item.auto_source || `custom_${c.kpi_item_id}` },
+          weekData.week_start,
+          weekData.week_end
+        );
         if (val !== null) {
           actual = String(val);
           isAuto = true;
         }
       }
 
-      const higherIsBetter = c.kpi_item.higher_is_better !== false;
+      const metricCategory = resolveMetricCategory(c.kpi_item.metricCategory, c.kpi_name);
+      const higherIsBetter = c.kpi_item.higher_is_better !== false && c.kpi_item.scoringDirection !== 'LOWER_IS_BETTER';
+      const scoringDirection = resolveScoringDirection(c.kpi_item.scoringDirection, higherIsBetter, metricCategory);
+      const unitType = resolveUnitType(c.kpi_item.unit, c.kpi_item.unitType, c.kpi_name);
       const targetVal = target ? target.target_value : 0;
-      const actualNum = parseNum(actual);
-      const pct = target ? calcPct(actualNum, targetVal) : 0;
-      const score = target ? calcEffectivePct(actualNum, targetVal, higherIsBetter) : 0;
+      const evalRes = evaluateMetricScore({
+        actual: actual === '' ? null : parseNum(actual),
+        target: targetVal,
+        metricCategory,
+        scoringDirection,
+      });
 
       return {
         kpi_item_id: c.kpi_item_id,
@@ -256,45 +356,22 @@ export default function WeeklyReportPage() {
         category: c.kpi_item.category,
         target: target ? String(target.target_value) : '',
         actual,
-        pct,
-        score,
+        pct: evalRes.pct ?? 0,
+        score: evalRes.score ?? 0,
         notes: '',
         is_auto: isAuto,
         is_overridden: false,
         higher_is_better: higherIsBetter,
         auto_source_role: c.kpi_item.auto_source_role,
         auto_sum_platform: c.kpi_item.platform ?? null,
+        metricCategory,
+        scoringDirection,
+        unitType,
+        aggregateTargetCode: c.kpi_item.aggregateTargetCode ?? null,
       };
     });
 
-    // auto_sum via shared selectAutoSumSources (same rules as KPI Monitor)
-    for (let i = 0; i < entries.length; i++) {
-      const entry = entries[i];
-      if (entry.category !== 'auto_sum') continue;
-      const sumConfig = parseAutoSumConfig(entry.auto_sum_platform, entry.auto_source_role);
-      const sourceMeta = selectAutoSumSources(
-        entries.map((e) => ({
-          kpi_item_id: e.kpi_item_id,
-          kpi_name: e.kpi_name,
-          unit: e.unit,
-          category: e.category,
-          auto_source_role: e.auto_source_role,
-        })),
-        sumConfig
-      );
-      const sourceIds = new Set(sourceMeta.map((s) => s.kpi_item_id));
-      const sourceRows = entries.filter((e) => sourceIds.has(e.kpi_item_id));
-      const total = sumAutoSumActuals(sourceRows);
-      const higher = entry.higher_is_better !== false;
-      const targetVal = parseNum(entry.target);
-      entries[i] = {
-        ...entry,
-        actual: String(total),
-        pct: calcPct(total, targetVal),
-        score: calcEffectivePct(total, targetVal, higher),
-        is_auto: true,
-      };
-    }
+    entries = recalculateAutoSumRows(entries);
 
     const existingKpis: KpiEntry[] = (editingReport?.brand_id === selectedBrand && editingReport?.week_label === selectedWeek
       ? editingReport.kpis
@@ -304,17 +381,22 @@ export default function WeeklyReportPage() {
       for (let i = 0; i < entries.length; i++) {
         const prev = existingById.get(entries[i].kpi_item_id);
         if (!prev) continue;
-        entries[i] = {
-          ...entries[i],
-          notes: prev.notes || '',
-          ...(prev.is_overridden ? {
-            actual: prev.actual,
-            pct: calcPct(parseNum(prev.actual), parseNum(entries[i].target)),
-            score: calcEffectivePct(parseNum(prev.actual), parseNum(entries[i].target), entries[i].higher_is_better !== false),
-            is_overridden: true,
-          } : {}),
-        };
+        if (prev.is_overridden) {
+          const updatedEntry = { ...entries[i], notes: prev.notes || '', actual: prev.actual, is_overridden: true };
+          const { evaluation } = evaluateKpiEntry(updatedEntry);
+          entries[i] = {
+            ...updatedEntry,
+            pct: evaluation.pct ?? 0,
+            score: evaluation.score ?? 0,
+          };
+        } else {
+          entries[i] = {
+            ...entries[i],
+            notes: prev.notes || '',
+          };
+        }
       }
+      entries = recalculateAutoSumRows(entries);
     }
 
     setKpiData(entries);
@@ -404,7 +486,10 @@ export default function WeeklyReportPage() {
       return;
     }
     if (status === 'submitted') {
-      const behind = kpiData.filter((k) => (k.score ?? k.pct) < 70 && parseNum(k.target) > 0);
+      const behind = kpiData.filter((k) => {
+        const { evaluation } = evaluateKpiEntry(k);
+        return evaluation.kind === 'scored' && (evaluation.score ?? 0) < 70;
+      });
       if (behind.length > 0) {
         if (!narasi.root_cause.trim()) {
           showToast(`❌ ${behind.length} KPI di bawah 70% — isi Root Cause`, 4000);
@@ -555,6 +640,10 @@ export default function WeeklyReportPage() {
     const brandOptions = user && !['owner', 'admin'].includes(user.role) && user.brand_id
       ? brands.filter(b => b.id === user.brand_id)
       : brands;
+    const behindKpis = kpiData.filter((k) => {
+      const { evaluation } = evaluateKpiEntry(k);
+      return evaluation.kind === 'scored' && (evaluation.score ?? 0) < 70;
+    });
 
     return (
       <div style={{ maxWidth: 900 }}>
@@ -602,19 +691,27 @@ export default function WeeklyReportPage() {
         {/* Step 1: Brand & Week */}
         <div className="card" style={{ marginBottom: 20 }}>
           <h3 style={{ fontSize: 13, fontWeight: 700, color: 'var(--gold)', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: 16 }}>Step 1: Pilih Brand & Minggu</h3>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 16 }}>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
             <div>
               <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Brand</label>
-              <select className="input" value={selectedBrand} onChange={e => setSelectedBrand(e.target.value)}>
-                {!selectedBrand && <option value="">Pilih brand</option>}
-                {brandOptions.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
-              </select>
+              <SearchableSelect
+                options={brandOptions.map(b => ({ value: b.id, label: b.name }))}
+                value={selectedBrand}
+                onChange={setSelectedBrand}
+                placeholder="Pilih brand..."
+                searchPlaceholder="Cari brand..."
+                disabled={Boolean(user && !['owner', 'admin'].includes(user.role) && brandOptions.length <= 1)}
+              />
             </div>
             <div>
               <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 600 }}>Minggu</label>
-              <select className="input" value={selectedWeek} onChange={e => setSelectedWeek(e.target.value)}>
-                {weekOptions.map(w => <option key={w.week_label} value={w.week_label}>{w.week_label}</option>)}
-              </select>
+              <SearchableSelect
+                options={weekOptions.map(w => ({ value: w.week_label, label: w.week_label }))}
+                value={selectedWeek}
+                onChange={setSelectedWeek}
+                placeholder="Pilih minggu..."
+                searchPlaceholder="Cari minggu..."
+              />
             </div>
           </div>
           <button className="btn btn-secondary" onClick={loadWeekData}>🔄 Load Data Otomatis</button>
@@ -631,91 +728,130 @@ export default function WeeklyReportPage() {
         {kpiData.length > 0 && (
           <div className="card" style={{ marginBottom: 20 }}>
             <h3 style={{ fontSize: 13, fontWeight: 700, color: 'var(--gold)', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: 16 }}>Step 2: Tabel KPI</h3>
-            <div style={{ overflowX: 'auto' }}>
-              <table className="table" style={{ tableLayout: 'fixed', width: '100%' }}>
+            <div className="overflow-x-auto">
+              <table className="table" style={{ width: '100%', minWidth: 720 }}>
                 <thead>
                   <tr>
-                    <th style={{ width: '20%' }}>KPI</th>
-                    <th style={{ width: '18%' }}>Target</th>
+                    <th style={{ width: '22%' }}>KPI</th>
+                    <th style={{ width: '16%' }}>Target</th>
                     <th style={{ width: '22%' }}>Aktual</th>
-                    <th style={{ width: '14%' }}>Pencapaian</th>
-                    <th style={{ width: '26%' }}>Catatan</th>
+                    <th style={{ width: '16%' }}>Pencapaian</th>
+                    <th style={{ width: '24%' }}>Catatan</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {kpiData.map((kpi, i) => (
-                    <tr key={kpi.kpi_item_id}>
-                      <td style={{ wordBreak: 'break-word' }}>{kpi.kpi_name}<br /><span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{kpi.unit}</span></td>
-                      <td style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{kpi.target ? formatNum(parseNum(kpi.target), kpi.unit) : '—'}</td>
-                      <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                          {kpi.unit === 'currency' && (
-                            <span style={{ fontSize: 13, color: 'var(--text-muted)', flexShrink: 0 }}>Rp</span>
-                          )}
-                          <FormattedNumberInput
-                            className="input"
-                            allowDecimal={kpi.unit !== 'currency'}
-                            value={kpi.actual}
-                            style={{ width: '100%', minWidth: 0 }}
-                            readOnly={kpi.category === 'auto_sum'}
-                            onValueChange={(stored, num) => {
-                              if (kpi.category === 'auto_sum') return;
-                              const higher = kpi.higher_is_better !== false;
-                              const targetVal = parseNum(kpi.target);
-                              const newKpis = [...kpiData];
-                              newKpis[i] = {
-                                ...kpi,
-                                actual: stored,
-                                pct: calcPct(num, targetVal),
-                                score: calcEffectivePct(num, targetVal, higher),
-                                is_overridden: kpi.is_auto,
-                              };
-                              for (let j = 0; j < newKpis.length; j++) {
-                                if (newKpis[j].category !== 'auto_sum') continue;
-                                const sumConfig = parseAutoSumConfig(newKpis[j].auto_sum_platform, newKpis[j].auto_source_role);
-                                const sourceMeta = selectAutoSumSources(
-                                  newKpis.map((e) => ({
-                                    kpi_item_id: e.kpi_item_id,
-                                    kpi_name: e.kpi_name,
-                                    unit: e.unit,
-                                    category: e.category,
-                                    auto_source_role: e.auto_source_role,
-                                  })),
-                                  sumConfig
-                                );
-                                const sourceIds = new Set(sourceMeta.map((s) => s.kpi_item_id));
-                                const total = sumAutoSumActuals(newKpis.filter((e) => sourceIds.has(e.kpi_item_id)));
-                                const tVal = parseNum(newKpis[j].target);
-                                const h = newKpis[j].higher_is_better !== false;
-                                newKpis[j] = {
-                                  ...newKpis[j],
-                                  actual: String(total),
-                                  pct: calcPct(total, tVal),
-                                  score: calcEffectivePct(total, tVal, h),
+                  {kpiData.map((kpi, i) => {
+                    const { meta, evaluation } = evaluateKpiEntry(kpi);
+                    const targetVal = parseNum(kpi.target);
+                    const isDecimalRating = /rating/i.test(kpi.kpi_name);
+                    return (
+                      <tr key={kpi.kpi_item_id}>
+                        <td style={{ wordBreak: 'break-word' }}>
+                          <div style={{ fontWeight: 500 }}>{kpi.kpi_name}</div>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 2 }}>
+                            <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+                              {meta.metricCategory === 'INFO_ONLY'
+                                ? 'Info'
+                                : meta.metricCategory === 'DAILY_ACTIVITY'
+                                  ? 'Activity'
+                                  : meta.metricCategory === 'OKR'
+                                    ? 'OKR'
+                                    : meta.metricCategory === 'PROJECT'
+                                      ? 'Project'
+                                      : 'KPI Utama'}
+                            </span>
+                            {meta.scoringDirection === 'LOWER_IS_BETTER' && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-300 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800">
+                                ↓ Lower Better
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                          {targetVal > 0
+                            ? formatMetricValue(targetVal, meta.unitType, kpi.kpi_name)
+                            : <span className="text-xs text-slate-500 dark:text-neutral-400">Belum diisi</span>}
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                            {meta.unitType === 'CURRENCY' && (
+                              <span style={{ fontSize: 13, color: 'var(--text-muted)', flexShrink: 0 }}>Rp</span>
+                            )}
+                            <FormattedNumberInput
+                              className="input"
+                              allowDecimal={meta.unitType === 'PERCENT' || meta.unitType === 'DECIMAL'}
+                              value={kpi.actual}
+                              style={{ width: '100%', minWidth: 100 }}
+                              readOnly={kpi.category === 'auto_sum'}
+                              onValueChange={(stored) => {
+                                if (kpi.category === 'auto_sum') return;
+                                let newKpis = [...kpiData];
+                                const updatedRow: KpiEntry = {
+                                  ...kpi,
+                                  actual: stored,
+                                  is_overridden: kpi.is_auto,
                                 };
-                              }
-                              setKpiData(newKpis);
-                            }}
+                                const { evaluation: rowEval } = evaluateKpiEntry(updatedRow);
+                                newKpis[i] = {
+                                  ...updatedRow,
+                                  pct: rowEval.pct ?? 0,
+                                  score: rowEval.score ?? 0,
+                                };
+                                newKpis = recalculateAutoSumRows(newKpis);
+                                setKpiData(newKpis);
+                              }}
+                            />
+                            {meta.unitType === 'PERCENT' && (
+                              <span style={{ fontSize: 12, color: 'var(--text-muted)', flexShrink: 0 }}>%</span>
+                            )}
+                            {meta.unitType === 'DECIMAL' && !isDecimalRating && (
+                              <span style={{ fontSize: 12, color: 'var(--text-muted)', flexShrink: 0 }}>x</span>
+                            )}
+                            {kpi.is_auto && !kpi.is_overridden && <span style={{ fontSize: 10, color: 'var(--blue)', flexShrink: 0 }}>🔄Auto</span>}
+                          </div>
+                        </td>
+                        <td>
+                          {evaluation.kind === 'info_only' ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium bg-slate-100 text-slate-700 border border-slate-300 dark:bg-neutral-800 dark:text-neutral-300 dark:border-neutral-700">
+                              Info Referensi
+                            </span>
+                          ) : evaluation.kind === 'no_target' ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium bg-slate-100 text-slate-600 border border-slate-300 dark:bg-neutral-800 dark:text-neutral-400 dark:border-neutral-700">
+                              Target Belum Diisi
+                            </span>
+                          ) : evaluation.kind === 'no_data' ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium bg-slate-100 text-slate-600 border border-slate-300 dark:bg-neutral-800 dark:text-neutral-400 dark:border-neutral-700">
+                              Belum Ada Data
+                            </span>
+                          ) : (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <span className={`badge ${badgeClassForStatus(evaluation.status)}`}>
+                                {evaluation.pct}%
+                                {meta.scoringDirection === 'LOWER_IS_BETTER'
+                                  ? ` · ${evaluation.status === 'achieved' ? 'Aman' : 'Over'}`
+                                  : ''}
+                              </span>
+                            </div>
+                          )}
+                        </td>
+                        <td>
+                          <input className="input" type="text" placeholder="Catatan..." value={kpi.notes}
+                            style={{ width: '100%', minWidth: 120 }}
+                            onChange={e => { const n = [...kpiData]; n[i] = { ...kpi, notes: e.target.value }; setKpiData(n); }}
                           />
-                          {kpi.is_auto && !kpi.is_overridden && <span style={{ fontSize: 10, color: 'var(--blue)', flexShrink: 0 }}>🔄Auto</span>}
-                        </div>
-                      </td>
-                      <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span className={`badge ${getKpiStatusClass(kpi.score ?? kpi.pct)}`}>{kpi.pct}%</span>
-                        </div>
-                      </td>
-                      <td>
-                        <input className="input" type="text" placeholder="Catatan..." value={kpi.notes}
-                          style={{ width: '100%' }}
-                          onChange={e => { const n = [...kpiData]; n[i] = { ...kpi, notes: e.target.value }; setKpiData(n); }}
-                        />
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
+            {behindKpis.length > 0 && (
+              <div className="mt-4 p-3 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200 text-xs">
+                <strong>⚠️ {behindKpis.length} KPI di bawah 70%:</strong>{' '}
+                {behindKpis.map((k) => k.kpi_name).join(', ')}. Wajib mengisi <strong>Root Cause</strong> dan minimal <strong>1 Action Item</strong> (judul + PIC) sebelum submit.
+              </div>
+            )}
           </div>
         )}
 
@@ -750,33 +886,39 @@ export default function WeeklyReportPage() {
           <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 12 }}>BM isi Usulan Tim dulu sebelum rapat (wajib jika KPI &lt; 70%). Tambahan saat rapat bisa ditandai Keputusan Meeting — atau ditambahkan live dari layar Presentasi PPT.</p>
           {actionItems.length === 0 ? (
             <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: 12 }}>Belum ada action item.</div>
-          ) : actionItems.map((item, i) => (
-            <div key={item.id} style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1fr 1fr auto', gap: 8, marginBottom: 8 }}>
-              <input className="input" placeholder="Apa yang dikerjakan?" value={item.title} onChange={(e) => {
-                const n = [...actionItems]; n[i] = { ...item, title: e.target.value }; setActionItems(n);
-              }} />
-              <input className="input" placeholder="PIC" value={item.owner} onChange={(e) => {
-                const n = [...actionItems]; n[i] = { ...item, owner: e.target.value }; setActionItems(n);
-              }} />
-              <input className="input" type="date" value={item.due_date} onChange={(e) => {
-                const n = [...actionItems]; n[i] = { ...item, due_date: e.target.value }; setActionItems(n);
-              }} />
-              <select className="input" value={item.source || 'team_proposal'} onChange={(e) => {
-                const n = [...actionItems]; n[i] = { ...item, source: e.target.value as ActionItemSource }; setActionItems(n);
-              }}>
-                <option value="team_proposal">Usulan Tim</option>
-                <option value="meeting_decision">Keputusan Meeting</option>
-              </select>
-              <select className="input" value={item.status} onChange={(e) => {
-                const n = [...actionItems]; n[i] = { ...item, status: e.target.value as ActionItem['status'] }; setActionItems(n);
-              }}>
-                <option value="open">open</option>
-                <option value="done">done</option>
-                <option value="blocked">blocked</option>
-              </select>
-              <button type="button" className="btn btn-ghost btn-sm" style={{ color: '#EF4444' }} onClick={() => setActionItems((p) => p.filter((_, j) => j !== i))}>✕</button>
+          ) : (
+            <div className="overflow-x-auto">
+              <div style={{ minWidth: 680 }}>
+                {actionItems.map((item, i) => (
+                  <div key={item.id} style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1fr 1fr auto', gap: 8, marginBottom: 8 }}>
+                    <input className="input" placeholder="Apa yang dikerjakan?" value={item.title} onChange={(e) => {
+                      const n = [...actionItems]; n[i] = { ...item, title: e.target.value }; setActionItems(n);
+                    }} />
+                    <input className="input" placeholder="PIC" value={item.owner} onChange={(e) => {
+                      const n = [...actionItems]; n[i] = { ...item, owner: e.target.value }; setActionItems(n);
+                    }} />
+                    <input className="input" type="date" value={item.due_date} onChange={(e) => {
+                      const n = [...actionItems]; n[i] = { ...item, due_date: e.target.value }; setActionItems(n);
+                    }} />
+                    <select className="input" value={item.source || 'team_proposal'} onChange={(e) => {
+                      const n = [...actionItems]; n[i] = { ...item, source: e.target.value as ActionItemSource }; setActionItems(n);
+                    }}>
+                      <option value="team_proposal">Usulan Tim</option>
+                      <option value="meeting_decision">Keputusan Meeting</option>
+                    </select>
+                    <select className="input" value={item.status} onChange={(e) => {
+                      const n = [...actionItems]; n[i] = { ...item, status: e.target.value as ActionItem['status'] }; setActionItems(n);
+                    }}>
+                      <option value="open">open</option>
+                      <option value="done">done</option>
+                      <option value="blocked">blocked</option>
+                    </select>
+                    <button type="button" className="btn btn-ghost btn-sm" style={{ color: '#EF4444' }} onClick={() => setActionItems((p) => p.filter((_, j) => j !== i))}>✕</button>
+                  </div>
+                ))}
+              </div>
             </div>
-          ))}
+          )}
         </div>
 
         {/* Step 5: Narasi (Structured Bullet & Numbering for PPT) */}
@@ -815,7 +957,7 @@ export default function WeeklyReportPage() {
           </button>
         </div>
 
-        {toast && <div className="toast toast-success">{toast}</div>}
+        {toast && <div className={`toast ${toast.startsWith('❌') ? 'toast-error' : 'toast-success'}`}>{toast}</div>}
         {presentingReport && (
           <ReportDeckModal
             mode="weekly"
@@ -840,6 +982,19 @@ export default function WeeklyReportPage() {
     );
   }
 
+  const yearSelectOptions = [
+    ...yearFilterOptions.map((y) => ({
+      value: String(y),
+      label: `Tahun ${y}${archivedYears.includes(y) ? ' (Arsip)' : ''}`,
+    })),
+    { value: 'all', label: 'Semua Tahun' },
+  ];
+
+  const brandFilterOptions = [
+    { value: '', label: 'Semua Brand' },
+    ...brands.map((b) => ({ value: b.id, label: b.name })),
+  ];
+
   return (
     <div>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18, flexWrap: 'wrap', gap: 12 }}>
@@ -849,32 +1004,27 @@ export default function WeeklyReportPage() {
             Filter per tahun agar daftar laporan tetap bersih &amp; data tahun sebelumnya tersimpan sebagai arsip
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <select
-            className="input"
-            style={{ width: 'auto' }}
-            value={selectedYearFilter}
-            onChange={(e) => setSelectedYearFilter(e.target.value)}
-          >
-            {yearFilterOptions.map((y) => (
-              <option key={y} value={String(y)}>
-                Tahun {y}{archivedYears.includes(y) ? ' (Arsip)' : ''}
-              </option>
-            ))}
-            <option value="all">Semua Tahun</option>
-          </select>
+        <div className="flex flex-wrap gap-2 items-center w-full sm:w-auto">
+          <div className="w-full sm:w-48">
+            <SearchableSelect
+              options={yearSelectOptions}
+              value={selectedYearFilter}
+              onChange={setSelectedYearFilter}
+              placeholder="Filter tahun..."
+              searchPlaceholder="Cari tahun..."
+            />
+          </div>
           {user && ['owner', 'admin'].includes(user.role) && brands.length > 0 && (
-            <select
-              className="input"
-              style={{ width: 'auto' }}
-              value={listBrandFilter}
-              onChange={(e) => setListBrandFilter(e.target.value)}
-            >
-              <option value="">Semua Brand</option>
-              {brands.map((b) => (
-                <option key={b.id} value={b.id}>{b.name}</option>
-              ))}
-            </select>
+            <div className="w-full sm:w-52">
+              <SearchableSelect
+                options={brandFilterOptions}
+                value={listBrandFilter}
+                onChange={setListBrandFilter}
+                placeholder="Semua Brand"
+                searchPlaceholder="Cari brand..."
+                allowClear={true}
+              />
+            </div>
           )}
           <button className="btn btn-primary" onClick={openCreate}>+ Buat Weekly Report</button>
         </div>
@@ -887,7 +1037,8 @@ export default function WeeklyReportPage() {
       )}
 
       <div className="card">
-        <table className="table">
+        <div className="overflow-x-auto">
+          <table className="table" style={{ minWidth: 640 }}>
           <thead>
             <tr><th>Minggu</th><th>Brand</th><th>Status</th><th>Disubmit Oleh</th><th>Aksi</th></tr>
           </thead>
@@ -961,6 +1112,7 @@ export default function WeeklyReportPage() {
             })}
           </tbody>
         </table>
+        </div>
       </div>
       {reviewModalReport && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', zIndex: 500, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
@@ -1042,7 +1194,7 @@ export default function WeeklyReportPage() {
         />
         );
       })()}
-      {toast && <div className="toast toast-success">{toast}</div>}
+      {toast && <div className={`toast ${toast.startsWith('❌') ? 'toast-error' : 'toast-success'}`}>{toast}</div>}
     </div>
   );
 }

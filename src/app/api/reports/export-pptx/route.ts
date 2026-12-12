@@ -2,15 +2,18 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getIronSession } from 'iron-session';
 import { cookies } from 'next/headers';
 import PptxGenJS from 'pptxgenjs';
+import { prisma } from '@/lib/prisma';
 import { sessionOptions, SessionData } from '@/lib/session';
 import {
-  calcEffectivePct,
-  calcPct,
-  formatNum,
-  getKpiStatus,
+  evaluateMetricScore,
+  formatMetricValue,
+  hasNumericValue,
   normalizeActionItems,
   parseNarrativePoints,
   parseNum,
+  resolveMetricCategory,
+  resolveScoringDirection,
+  resolveUnitType,
 } from '@/lib/utils';
 import type { MonthlyDeckReport, WeeklyDeckReport } from '@/lib/exportPptx';
 
@@ -26,7 +29,67 @@ const C = {
   amber: 'F59E0B',
   red: 'F87171',
   blue: '60A5FA',
+  slateBg: '1E293B',
+  slateText: 'CBD5E1',
 };
+
+interface KpiMetaLookup {
+  byId: Map<
+    string,
+    {
+      id: string;
+      name: string;
+      metricCategory: string;
+      scoringDirection: string;
+      unitType: string;
+      higher_is_better: boolean;
+    }
+  >;
+  byName: Map<
+    string,
+    {
+      id: string;
+      name: string;
+      metricCategory: string;
+      scoringDirection: string;
+      unitType: string;
+      higher_is_better: boolean;
+    }
+  >;
+}
+
+type WeeklyKpiRowInput = WeeklyDeckReport['kpis'][number] & {
+  metricCategory?: string;
+  scoringDirection?: string;
+  unitType?: string;
+};
+
+type MonthlyScorecardRowInput = MonthlyDeckReport['scorecard'][number] & {
+  kpi_item_id?: string;
+  metricCategory?: string;
+  scoringDirection?: string;
+  unitType?: string;
+};
+
+const SCORECARD_ROWS_PER_SLIDE = 11;
+
+function chunkArray<T>(items: T[], size: number): T[][] {
+  if (items.length === 0) return [[]];
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    out.push(items.slice(i, i + size));
+  }
+  return out;
+}
+
+function evalColorHex(evalRes: ReturnType<typeof evaluateMetricScore>): string {
+  if (evalRes.kind === 'info_only') return C.slateText;
+  if (evalRes.kind === 'no_target' || evalRes.kind === 'no_data') return C.muted;
+  if (evalRes.status === 'achieved') return C.green;
+  if (evalRes.status === 'on_track') return '22C55E';
+  if (evalRes.status === 'at_risk') return C.amber;
+  return C.red;
+}
 
 function sanitizeFilePart(v: string) {
   return String(v || 'report').replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '');
@@ -153,30 +216,74 @@ function drawPanel(slide: any, x: number, y: number, w: number, h: number, title
   });
 }
 
-function buildWeeklyDeck(report: WeeklyDeckReport) {
+function buildWeeklyDeck(report: WeeklyDeckReport, kpiMeta: KpiMetaLookup) {
   const pptx = new PptxGenJS();
   pptx.layout = 'LAYOUT_WIDE';
   pptx.author = 'ZANEVA BrandOps';
   pptx.title = `WRM — ${report.brand_name} — ${report.week_label}`;
 
-  const kpis = (report.kpis || []).map((k) => {
-    const targetVal = parseNum(k.target);
-    const actualVal = parseNum(k.actual);
-    const higher = k.higher_is_better !== false;
-    const pct = targetVal > 0 ? calcPct(actualVal, targetVal) : k.pct || 0;
-    const score = typeof k.score === 'number' ? k.score : calcEffectivePct(actualVal, targetVal, higher);
-    return { ...k, targetVal, actualVal, pct, score, statusInfo: getKpiStatus(score) };
-  });
+  const kpis = ((report.kpis || []) as WeeklyKpiRowInput[])
+    .map((k) => {
+      const meta =
+        (k.kpi_item_id ? kpiMeta.byId.get(k.kpi_item_id) : undefined) ||
+        kpiMeta.byName.get(String(k.kpi_name || '').toLowerCase());
+      const metricCategory = resolveMetricCategory(k.metricCategory ?? meta?.metricCategory, k.kpi_name);
+      const higher =
+        k.higher_is_better !== undefined
+          ? k.higher_is_better !== false
+          : meta
+            ? meta.higher_is_better !== false
+            : true;
+      const scoringDirection = resolveScoringDirection(
+        k.scoringDirection ?? meta?.scoringDirection,
+        higher,
+        metricCategory
+      );
+      const unitType = resolveUnitType(k.unit, k.unitType ?? meta?.unitType, k.kpi_name);
+      const targetVal = parseNum(k.target);
+      const actualVal = hasNumericValue(k.actual) ? parseNum(k.actual) : null;
+      const evalRes = evaluateMetricScore({
+        actual: actualVal,
+        target: targetVal,
+        metricCategory,
+        scoringDirection,
+      });
 
-  const scoredKpis = kpis.filter((k) => k.targetVal > 0);
+      return {
+        ...k,
+        metricCategory,
+        scoringDirection,
+        unitType,
+        targetVal,
+        actualVal,
+        evalRes,
+      };
+    })
+    .filter((r) => r.metricCategory === 'KPI_UTAMA' || r.metricCategory === 'INFO_ONLY');
+
+  const scoredKpis = kpis.filter((k) => k.evalRes.kind === 'scored' && k.evalRes.score !== null);
   const overallScore =
-    scoredKpis.length > 0 ? Math.round(scoredKpis.reduce((s, k) => s + k.score, 0) / scoredKpis.length) : 0;
-  const achievedCount = scoredKpis.filter((k) => k.score >= 100).length;
-  const behindCount = scoredKpis.filter((k) => k.score < 70).length;
-  const gmvKpi = kpis.find((k) => k.category === 'auto_sum' || /^total\s*gmv/i.test(k.kpi_name)) || kpis[0];
+    scoredKpis.length > 0
+      ? Math.round(scoredKpis.reduce((s, k) => s + (k.evalRes.score || 0), 0) / scoredKpis.length)
+      : 0;
+  const achievedCount = scoredKpis.filter((k) => k.evalRes.status === 'achieved').length;
+  const behindCount = scoredKpis.filter(
+    (k) => k.evalRes.status === 'behind' || k.evalRes.status === 'at_risk'
+  ).length;
+  const gmvKpi =
+    kpis.find(
+      (k) =>
+        k.metricCategory === 'KPI_UTAMA' &&
+        (k.category === 'auto_sum' || /^total\s*gmv/i.test(k.kpi_name))
+    ) ||
+    kpis.find((k) => k.metricCategory === 'KPI_UTAMA' && k.unitType === 'CURRENCY') ||
+    kpis.find((k) => k.metricCategory === 'KPI_UTAMA') ||
+    kpis[0];
   const actions = normalizeActionItems(report.action_items);
   const openActions = actions.filter((a) => a.status !== 'done').length;
-  const totalPages = 5;
+
+  const kpiChunks = chunkArray(kpis, SCORECARD_ROWS_PER_SLIDE);
+  const totalPages = 1 + kpiChunks.length + 3;
 
   // Slide 1
   const s1 = pptx.addSlide();
@@ -199,15 +306,37 @@ function buildWeeklyDeck(report: WeeklyDeckReport) {
   );
 
   const cards = [
-    { label: 'OVERALL SCORE', value: `${overallScore}%`, sub: `${scoredKpis.length} KPI bertarget`, accent: scoreHex(overallScore) },
+    {
+      label: 'OVERALL SCORE',
+      value: scoredKpis.length > 0 ? `${overallScore}%` : '—',
+      sub: `${scoredKpis.length} KPI bertarget`,
+      accent: scoredKpis.length > 0 ? scoreHex(overallScore) : C.muted,
+    },
     {
       label: (gmvKpi?.kpi_name || 'PRIMARY KPI').toUpperCase(),
-      value: gmvKpi ? formatNum(gmvKpi.actualVal, gmvKpi.unit) : '—',
-      sub: gmvKpi ? `Target ${formatNum(gmvKpi.targetVal, gmvKpi.unit)} (${gmvKpi.pct}%)` : '—',
+      value:
+        gmvKpi && gmvKpi.actualVal !== null
+          ? formatMetricValue(gmvKpi.actualVal, gmvKpi.unitType, gmvKpi.kpi_name)
+          : '—',
+      sub: gmvKpi
+        ? gmvKpi.targetVal > 0
+          ? `Target ${formatMetricValue(gmvKpi.targetVal, gmvKpi.unitType, gmvKpi.kpi_name)} (${gmvKpi.evalRes.pct ?? 0}%)`
+          : 'Target Belum Diisi'
+        : '—',
       accent: C.gold,
     },
-    { label: 'KPI ACHIEVED / BEHIND', value: `${achievedCount} / ${behindCount}`, sub: `${achievedCount} tercapai · ${behindCount} < 70%`, accent: behindCount > 0 ? C.red : C.green },
-    { label: 'ACTION ITEMS', value: `${actions.length}`, sub: `${openActions} open/blocked · ${actions.length - openActions} done`, accent: openActions > 0 ? C.amber : C.green },
+    {
+      label: 'KPI ACHIEVED / BEHIND',
+      value: `${achievedCount} / ${behindCount}`,
+      sub: `${achievedCount} tercapai · ${behindCount} perlu perhatian`,
+      accent: behindCount > 0 ? C.red : C.green,
+    },
+    {
+      label: 'ACTION ITEMS',
+      value: `${actions.length}`,
+      sub: `${openActions} open/blocked · ${actions.length - openActions} done`,
+      accent: openActions > 0 ? C.amber : C.green,
+    },
   ];
 
   cards.forEach((card, idx) => {
@@ -227,48 +356,97 @@ function buildWeeklyDeck(report: WeeklyDeckReport) {
   s1.addText('ZANEVA BrandOps — Executive Review Deck', { x: 0.7, y: 7.05, w: 6, h: 0.25, fontFace: 'Calibri', fontSize: 9, color: C.muted });
   s1.addText(`1 / ${totalPages}`, { x: 10.7, y: 7.05, w: 1.93, h: 0.25, fontFace: 'Calibri', fontSize: 9, bold: true, color: C.gold, align: 'right' });
 
-  // Slide 2
-  const s2 = pptx.addSlide();
-  addSlideHeader(s2, { kicker: 'KPI Scorecard', title: 'Performa KPI Mingguan — Target vs Aktual', brand: report.brand_name, period: report.week_label, pageNum: 2, totalPages });
-  const kpiRows: any[] = [
-    [
-      { text: 'KPI', options: { bold: true, color: C.gold, fill: { color: C.subtle } } },
-      { text: 'Target', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'right' } },
-      { text: 'Aktual', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'right' } },
-      { text: 'Capaian', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
-      { text: 'Status', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
-      { text: 'Catatan', options: { bold: true, color: C.gold, fill: { color: C.subtle } } },
-    ],
-  ];
-  kpis.slice(0, 12).forEach((k, i) => {
-    const rowBg = i % 2 === 0 ? C.card : C.bg;
-    kpiRows.push([
-      { text: k.kpi_name, options: { color: C.ink, bold: true, fill: { color: rowBg } } },
-      { text: k.targetVal ? formatNum(k.targetVal, k.unit) : '—', options: { color: C.muted, fill: { color: rowBg }, align: 'right' } },
-      { text: formatNum(k.actualVal, k.unit), options: { color: C.ink, bold: true, fill: { color: rowBg }, align: 'right' } },
-      { text: `${k.pct}%`, options: { color: scoreHex(k.score), bold: true, fill: { color: rowBg }, align: 'center' } },
-      { text: k.statusInfo.label, options: { color: scoreHex(k.score), bold: true, fill: { color: rowBg }, align: 'center' } },
-      { text: k.notes || '—', options: { color: C.muted, fill: { color: rowBg } } },
-    ]);
+  // Slide 2+ (KPI Scorecard, paginated up to 11 rows per slide)
+  kpiChunks.forEach((chunk, chunkIdx) => {
+    const s2 = pptx.addSlide();
+    addSlideHeader(s2, {
+      kicker: 'KPI Scorecard',
+      title:
+        kpiChunks.length > 1
+          ? `Performa KPI Mingguan — Target vs Aktual (${chunkIdx + 1}/${kpiChunks.length})`
+          : 'Performa KPI Mingguan — Target vs Aktual',
+      brand: report.brand_name,
+      period: report.week_label,
+      pageNum: 2 + chunkIdx,
+      totalPages,
+    });
+    const kpiRows: any[] = [
+      [
+        { text: 'KPI', options: { bold: true, color: C.gold, fill: { color: C.subtle } } },
+        { text: 'Target', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'right' } },
+        { text: 'Aktual', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'right' } },
+        { text: 'Capaian', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
+        { text: 'Status', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
+        { text: 'Catatan', options: { bold: true, color: C.gold, fill: { color: C.subtle } } },
+      ],
+    ];
+    if (chunk.length === 0) {
+      kpiRows.push([
+        { text: 'Belum ada KPI Scorecard untuk minggu ini.', options: { color: C.muted, italic: true, fill: { color: C.card }, colspan: 6, align: 'center' } },
+      ]);
+    } else {
+      chunk.forEach((k, i) => {
+        const rowBg = i % 2 === 0 ? C.card : C.bg;
+        const statusColor = evalColorHex(k.evalRes);
+        const isInfoOnly = k.evalRes.kind === 'info_only';
+        const targetCellText = isInfoOnly
+          ? '—'
+          : k.targetVal > 0
+            ? formatMetricValue(k.targetVal, k.unitType, k.kpi_name)
+            : 'Target Belum Diisi';
+        const actualCellText =
+          k.actualVal !== null ? formatMetricValue(k.actualVal, k.unitType, k.kpi_name) : '—';
+        const pctCellText = k.evalRes.pct !== null ? `${k.evalRes.pct}%` : '—';
+
+        kpiRows.push([
+          { text: k.kpi_name, options: { color: C.ink, bold: true, fill: { color: rowBg } } },
+          { text: targetCellText, options: { color: C.muted, fill: { color: rowBg }, align: 'right' } },
+          { text: actualCellText, options: { color: C.ink, bold: true, fill: { color: rowBg }, align: 'right' } },
+          { text: pctCellText, options: { color: statusColor, bold: true, fill: { color: rowBg }, align: 'center' } },
+          {
+            text: k.evalRes.label,
+            options: {
+              color: statusColor,
+              bold: true,
+              fill: { color: isInfoOnly ? C.slateBg : rowBg },
+              align: 'center',
+            },
+          },
+          { text: k.notes || '—', options: { color: C.muted, fill: { color: rowBg } } },
+        ]);
+      });
+    }
+    s2.addTable(kpiRows, {
+      x: 0.6,
+      y: 1.28,
+      w: 12.13,
+      fontFace: 'Calibri',
+      fontSize: 10.5,
+      border: { pt: 0.5, color: C.border },
+      colW: [2.7, 1.9, 1.9, 1.1, 1.55, 2.98],
+      margin: [0.06, 0.08, 0.06, 0.08],
+      valign: 'middle',
+    });
   });
-  s2.addTable(kpiRows, { x: 0.6, y: 1.28, w: 12.13, fontFace: 'Calibri', fontSize: 10.5, border: { pt: 0.5, color: C.border }, colW: [2.7, 1.9, 1.9, 1.1, 1.35, 3.18], margin: [0.06, 0.08, 0.06, 0.08], valign: 'middle' });
+
+  const slideOffset = kpiChunks.length;
 
   // Slide 3
   const s3 = pptx.addSlide();
-  addSlideHeader(s3, { kicker: 'Refleksi Mingguan', title: 'Highlights & Lowlights', brand: report.brand_name, period: report.week_label, pageNum: 3, totalPages });
+  addSlideHeader(s3, { kicker: 'Refleksi Mingguan', title: 'Highlights & Lowlights', brand: report.brand_name, period: report.week_label, pageNum: 2 + slideOffset, totalPages });
   drawPanel(s3, 0.6, 1.32, 5.9, 5.4, 'Highlights — Pencapaian Terbaik', report.highlights || '', C.green);
   drawPanel(s3, 6.83, 1.32, 5.9, 5.4, 'Lowlights — Kendala & Gap', report.lowlights || '', C.amber);
 
   // Slide 4
   const s4 = pptx.addSlide();
-  addSlideHeader(s4, { kicker: 'Analisa & Keputusan', title: 'Root Cause, Action Plan & Eskalasi Owner', brand: report.brand_name, period: report.week_label, pageNum: 4, totalPages });
+  addSlideHeader(s4, { kicker: 'Analisa & Keputusan', title: 'Root Cause, Action Plan & Eskalasi Owner', brand: report.brand_name, period: report.week_label, pageNum: 3 + slideOffset, totalPages });
   drawPanel(s4, 0.6, 1.32, 5.9, 5.4, 'Root Cause — Akar Masalah', report.root_cause || '', C.red);
   drawPanel(s4, 6.83, 1.32, 5.9, 2.55, 'Action Plan (Narasi)', report.action_plan || '', C.gold);
   drawPanel(s4, 6.83, 4.17, 5.9, 2.55, 'Eskalasi ke Owner', report.eskalasi || 'Tidak ada eskalasi khusus minggu ini.', C.blue);
 
   // Slide 5
   const s5 = pptx.addSlide();
-  addSlideHeader(s5, { kicker: 'Komitmen Eksekusi', title: 'Action Items Minggu Depan', brand: report.brand_name, period: report.week_label, pageNum: 5, totalPages });
+  addSlideHeader(s5, { kicker: 'Komitmen Eksekusi', title: 'Action Items Minggu Depan', brand: report.brand_name, period: report.week_label, pageNum: 4 + slideOffset, totalPages });
   if (actions.length === 0) {
     s5.addShape('roundRect', { x: 0.6, y: 1.5, w: 12.13, h: 2.2, fill: { color: C.card }, line: { color: C.border, pt: 1 }, rectRadius: 0.1 });
     s5.addText('Belum ada Action Item yang dicatat pada Weekly Report ini.', { x: 1, y: 2.3, w: 11.3, h: 0.5, fontFace: 'Calibri', fontSize: 14, color: C.muted, align: 'center' });
@@ -302,21 +480,73 @@ function buildWeeklyDeck(report: WeeklyDeckReport) {
   return pptx;
 }
 
-function buildMonthlyDeck(report: MonthlyDeckReport) {
+function buildMonthlyDeck(report: MonthlyDeckReport, kpiMeta: KpiMetaLookup) {
   const pptx = new PptxGenJS();
   pptx.layout = 'LAYOUT_WIDE';
   pptx.author = 'ZANEVA BrandOps';
   pptx.title = `MRM — ${report.brand_name} — ${report.month_label}`;
 
-  const scorecard = report.scorecard || [];
+  const scorecard = ((report.scorecard || []) as MonthlyScorecardRowInput[])
+    .map((e) => {
+      const meta =
+        (e.kpi_item_id ? kpiMeta.byId.get(e.kpi_item_id) : undefined) ||
+        kpiMeta.byName.get(String(e.kpi_name || '').toLowerCase());
+      const metricCategory = resolveMetricCategory(e.metricCategory ?? meta?.metricCategory, e.kpi_name);
+      const higher =
+        e.higher_is_better !== undefined
+          ? e.higher_is_better !== false
+          : meta
+            ? meta.higher_is_better !== false
+            : true;
+      const scoringDirection = resolveScoringDirection(
+        e.scoringDirection ?? meta?.scoringDirection,
+        higher,
+        metricCategory
+      );
+      const unitType = resolveUnitType(e.unit, e.unitType ?? meta?.unitType, e.kpi_name);
+      const targetVal = parseNum(e.target_monthly);
+      const actualVal =
+        e.actual_monthly !== null && e.actual_monthly !== undefined && hasNumericValue(e.actual_monthly)
+          ? parseNum(e.actual_monthly)
+          : null;
+      const evalRes = evaluateMetricScore({
+        actual: actualVal,
+        target: targetVal,
+        metricCategory,
+        scoringDirection,
+      });
+
+      return {
+        ...e,
+        metricCategory,
+        scoringDirection,
+        unitType,
+        targetVal,
+        actualVal,
+        evalRes,
+      };
+    })
+    .filter((r) => r.metricCategory === 'KPI_UTAMA' || r.metricCategory === 'INFO_ONLY');
+
+  const scoredRows = scorecard.filter((e) => e.evalRes.kind === 'scored' && e.evalRes.score !== null);
   const overallScore =
-    scorecard.length > 0 ? Math.round(scorecard.reduce((s, e) => s + (e.score || 0), 0) / scorecard.length) : 0;
-  const achievedCount = scorecard.filter((e) => e.score >= 100).length;
-  const onTrackCount = scorecard.filter((e) => e.score >= 70 && e.score < 100).length;
-  const behindCount = scorecard.filter((e) => e.score < 70).length;
-  const gmvRow = scorecard.find((e) => /^total\s*gmv/i.test(e.kpi_name)) || scorecard.find((e) => e.unit === 'currency') || scorecard[0];
+    scoredRows.length > 0
+      ? Math.round(scoredRows.reduce((s, e) => s + (e.evalRes.score || 0), 0) / scoredRows.length)
+      : 0;
+  const achievedCount = scoredRows.filter((e) => e.evalRes.status === 'achieved').length;
+  const onTrackCount = scoredRows.filter((e) => e.evalRes.status === 'on_track').length;
+  const behindCount = scoredRows.filter(
+    (e) => e.evalRes.status === 'behind' || e.evalRes.status === 'at_risk'
+  ).length;
+  const gmvRow =
+    scorecard.find((e) => e.metricCategory === 'KPI_UTAMA' && /^total\s*gmv/i.test(e.kpi_name)) ||
+    scorecard.find((e) => e.metricCategory === 'KPI_UTAMA' && e.unitType === 'CURRENCY') ||
+    scorecard.find((e) => e.metricCategory === 'KPI_UTAMA') ||
+    scorecard[0];
   const monthlyActions = normalizeActionItems(report.action_items);
-  const totalPages = 5;
+
+  const scorecardChunks = chunkArray(scorecard, SCORECARD_ROWS_PER_SLIDE);
+  const totalPages = 1 + scorecardChunks.length + 3;
 
   // Slide 1
   const s1 = pptx.addSlide();
@@ -339,15 +569,37 @@ function buildMonthlyDeck(report: MonthlyDeckReport) {
   );
 
   const mCards = [
-    { label: 'OVERALL MONTHLY SCORE', value: `${overallScore}%`, sub: `Rata-rata ${scorecard.length} KPI`, accent: scoreHex(overallScore) },
+    {
+      label: 'OVERALL MONTHLY SCORE',
+      value: scoredRows.length > 0 ? `${overallScore}%` : '—',
+      sub: `Rata-rata ${scoredRows.length} KPI bertarget`,
+      accent: scoredRows.length > 0 ? scoreHex(overallScore) : C.muted,
+    },
     {
       label: (gmvRow?.kpi_name || 'TOTAL GMV').toUpperCase(),
-      value: gmvRow ? formatNum(gmvRow.actual_monthly, gmvRow.unit) : '—',
-      sub: gmvRow ? `Target ${formatNum(gmvRow.target_monthly, gmvRow.unit)} (${gmvRow.pct}%)` : '—',
+      value:
+        gmvRow && gmvRow.actualVal !== null
+          ? formatMetricValue(gmvRow.actualVal, gmvRow.unitType, gmvRow.kpi_name)
+          : '—',
+      sub: gmvRow
+        ? gmvRow.targetVal > 0
+          ? `Target ${formatMetricValue(gmvRow.targetVal, gmvRow.unitType, gmvRow.kpi_name)} (${gmvRow.evalRes.pct ?? 0}%)`
+          : 'Target Belum Diisi'
+        : '—',
       accent: C.gold,
     },
-    { label: 'ACHIEVED / ON TRACK', value: `${achievedCount} / ${onTrackCount}`, sub: `${achievedCount} >= 100% · ${onTrackCount} 70-99%`, accent: C.green },
-    { label: 'AT RISK / BEHIND', value: `${behindCount}`, sub: 'KPI skor < 70% bulan ini', accent: behindCount > 0 ? C.red : C.green },
+    {
+      label: 'ACHIEVED / ON TRACK',
+      value: `${achievedCount} / ${onTrackCount}`,
+      sub: `${achievedCount} achieved · ${onTrackCount} on track`,
+      accent: C.green,
+    },
+    {
+      label: 'AT RISK / BEHIND',
+      value: `${behindCount}`,
+      sub: 'KPI at risk / behind bulan ini',
+      accent: behindCount > 0 ? C.red : C.green,
+    },
   ];
 
   mCards.forEach((card, idx) => {
@@ -367,47 +619,104 @@ function buildMonthlyDeck(report: MonthlyDeckReport) {
   s1.addText('ZANEVA BrandOps — Executive Review Deck', { x: 0.7, y: 7.05, w: 6, h: 0.25, fontFace: 'Calibri', fontSize: 9, color: C.muted });
   s1.addText(`1 / ${totalPages}`, { x: 10.7, y: 7.05, w: 1.93, h: 0.25, fontFace: 'Calibri', fontSize: 9, bold: true, color: C.gold, align: 'right' });
 
-  // Slide 2
-  const s2 = pptx.addSlide();
-  addSlideHeader(s2, { kicker: 'Monthly Scorecard', title: 'Rekap Pencapaian KPI Bulanan', brand: report.brand_name, period: report.month_label, pageNum: 2, totalPages });
-  const scRows: any[] = [
-    [
-      { text: 'KPI', options: { bold: true, color: C.gold, fill: { color: C.subtle } } },
-      { text: 'Mode', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
-      { text: 'Target Bulanan', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'right' } },
-      { text: 'Aktual Bulanan', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'right' } },
-      { text: 'Capaian', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
-      { text: 'Effective Score', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
-    ],
-  ];
-  scorecard.slice(0, 12).forEach((e, i) => {
-    const rowBg = i % 2 === 0 ? C.card : C.bg;
-    scRows.push([
-      { text: e.kpi_name, options: { color: C.ink, bold: true, fill: { color: rowBg } } },
-      { text: (e.agg_mode || 'sum').toUpperCase(), options: { color: C.muted, fill: { color: rowBg }, align: 'center' } },
-      { text: formatNum(e.target_monthly, e.unit), options: { color: C.muted, fill: { color: rowBg }, align: 'right' } },
-      { text: formatNum(e.actual_monthly, e.unit), options: { color: C.ink, bold: true, fill: { color: rowBg }, align: 'right' } },
-      { text: `${e.pct}%`, options: { color: scoreHex(e.score), bold: true, fill: { color: rowBg }, align: 'center' } },
-      { text: `${e.score}`, options: { color: scoreHex(e.score), bold: true, fill: { color: rowBg }, align: 'center' } },
-    ]);
+  // Slide 2+ (Monthly Scorecard, paginated up to 11 rows per slide)
+  scorecardChunks.forEach((chunk, chunkIdx) => {
+    const s2 = pptx.addSlide();
+    addSlideHeader(s2, {
+      kicker: 'Monthly Scorecard',
+      title:
+        scorecardChunks.length > 1
+          ? `Rekap Pencapaian KPI Bulanan (${chunkIdx + 1}/${scorecardChunks.length})`
+          : 'Rekap Pencapaian KPI Bulanan',
+      brand: report.brand_name,
+      period: report.month_label,
+      pageNum: 2 + chunkIdx,
+      totalPages,
+    });
+    const scRows: any[] = [
+      [
+        { text: 'KPI', options: { bold: true, color: C.gold, fill: { color: C.subtle } } },
+        { text: 'Mode', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
+        { text: 'Target Bulanan', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'right' } },
+        { text: 'Aktual Bulanan', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'right' } },
+        { text: 'Capaian', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
+        { text: 'Status / Skor', options: { bold: true, color: C.gold, fill: { color: C.subtle }, align: 'center' } },
+      ],
+    ];
+    if (chunk.length === 0) {
+      scRows.push([
+        { text: 'Belum ada KPI Scorecard untuk bulan ini.', options: { color: C.muted, italic: true, fill: { color: C.card }, colspan: 6, align: 'center' } },
+      ]);
+    } else {
+      chunk.forEach((e, i) => {
+        const rowBg = i % 2 === 0 ? C.card : C.bg;
+        const statusColor = evalColorHex(e.evalRes);
+        const isInfoOnly = e.evalRes.kind === 'info_only';
+        const targetText = isInfoOnly
+          ? '—'
+          : e.targetVal > 0
+            ? formatMetricValue(e.targetVal, e.unitType, e.kpi_name)
+            : 'Target Belum Diisi';
+        const actualText =
+          e.actualVal !== null ? formatMetricValue(e.actualVal, e.unitType, e.kpi_name) : '—';
+        const pctText = e.evalRes.pct !== null ? `${e.evalRes.pct}%` : '—';
+        const scoreStatusText =
+          e.evalRes.kind === 'info_only'
+            ? 'Info Referensi'
+            : e.evalRes.kind === 'no_target'
+              ? 'Target Belum Diisi'
+              : e.evalRes.kind === 'no_data'
+                ? 'Belum Ada Data'
+                : `${e.evalRes.score} · ${e.evalRes.label}`;
+
+        scRows.push([
+          { text: e.kpi_name, options: { color: C.ink, bold: true, fill: { color: rowBg } } },
+          { text: (e.agg_mode || 'sum').toUpperCase(), options: { color: C.muted, fill: { color: rowBg }, align: 'center' } },
+          { text: targetText, options: { color: C.muted, fill: { color: rowBg }, align: 'right' } },
+          { text: actualText, options: { color: C.ink, bold: true, fill: { color: rowBg }, align: 'right' } },
+          { text: pctText, options: { color: statusColor, bold: true, fill: { color: rowBg }, align: 'center' } },
+          {
+            text: scoreStatusText,
+            options: {
+              color: statusColor,
+              bold: true,
+              fill: { color: isInfoOnly ? C.slateBg : rowBg },
+              align: 'center',
+            },
+          },
+        ]);
+      });
+    }
+    s2.addTable(scRows, {
+      x: 0.6,
+      y: 1.28,
+      w: 12.13,
+      fontFace: 'Calibri',
+      fontSize: 10.5,
+      border: { pt: 0.5, color: C.border },
+      colW: [3.0, 0.9, 2.25, 2.25, 1.33, 2.4],
+      margin: [0.06, 0.08, 0.06, 0.08],
+      valign: 'middle',
+    });
   });
-  s2.addTable(scRows, { x: 0.6, y: 1.28, w: 12.13, fontFace: 'Calibri', fontSize: 10.5, border: { pt: 0.5, color: C.border }, colW: [3.2, 1.0, 2.35, 2.35, 1.53, 1.7], margin: [0.06, 0.08, 0.06, 0.08], valign: 'middle' });
+
+  const slideOffset = scorecardChunks.length;
 
   // Slide 3
   const s3 = pptx.addSlide();
-  addSlideHeader(s3, { kicker: 'Refleksi Bulanan', title: 'Keberhasilan & Kendala Bulan Ini', brand: report.brand_name, period: report.month_label, pageNum: 3, totalPages });
+  addSlideHeader(s3, { kicker: 'Refleksi Bulanan', title: 'Keberhasilan & Kendala Bulan Ini', brand: report.brand_name, period: report.month_label, pageNum: 2 + slideOffset, totalPages });
   drawPanel(s3, 0.6, 1.32, 5.9, 5.4, 'Keberhasilan Terbesar Bulan Ini', report.keberhasilan || '', C.green);
   drawPanel(s3, 6.83, 1.32, 5.9, 5.4, 'Kendala & Pelajaran Bulan Ini', report.kegagalan || '', C.red);
 
   // Slide 4
   const s4 = pptx.addSlide();
-  addSlideHeader(s4, { kicker: 'Strategi Bulan Depan', title: 'Insight Kompetitor & Rencana Strategis', brand: report.brand_name, period: report.month_label, pageNum: 4, totalPages });
+  addSlideHeader(s4, { kicker: 'Strategi Bulan Depan', title: 'Insight Kompetitor & Rencana Strategis', brand: report.brand_name, period: report.month_label, pageNum: 3 + slideOffset, totalPages });
   drawPanel(s4, 0.6, 1.32, 5.9, 5.4, 'Insight Kompetitor', report.insight_kompetitor || '', C.blue);
   drawPanel(s4, 6.83, 1.32, 5.9, 5.4, 'Rencana Strategis Bulan Depan', report.rencana_strategis || '', C.gold);
 
   // Slide 5: Monthly Action Items (Usulan Tim & Keputusan Meeting)
   const s5 = pptx.addSlide();
-  addSlideHeader(s5, { kicker: 'Komitmen Bulanan', title: 'Action Plan — Usulan Tim & Keputusan Meeting', brand: report.brand_name, period: report.month_label, pageNum: 5, totalPages });
+  addSlideHeader(s5, { kicker: 'Komitmen Bulanan', title: 'Action Plan — Usulan Tim & Keputusan Meeting', brand: report.brand_name, period: report.month_label, pageNum: 4 + slideOffset, totalPages });
   if (monthlyActions.length === 0) {
     s5.addShape('roundRect', { x: 0.6, y: 1.5, w: 12.13, h: 2.2, fill: { color: C.card }, line: { color: C.border, pt: 1 }, rectRadius: 0.1 });
     s5.addText('Belum ada Action Item bulanan yang dicatat pada Monthly Report ini.', { x: 1, y: 2.3, w: 11.3, h: 0.5, fontFace: 'Calibri', fontSize: 14, color: C.muted, align: 'center' });
@@ -456,7 +765,25 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Payload tidak valid' }, { status: 400 });
   }
 
-  const pptx = mode === 'weekly' ? buildWeeklyDeck(report) : buildMonthlyDeck(report);
+  const dbKpis = await prisma.kpiItem
+    .findMany({
+      select: {
+        id: true,
+        name: true,
+        metricCategory: true,
+        scoringDirection: true,
+        unitType: true,
+        higher_is_better: true,
+      },
+    })
+    .catch(() => []);
+
+  const kpiMeta: KpiMetaLookup = {
+    byId: new Map(dbKpis.map((k) => [k.id, k])),
+    byName: new Map(dbKpis.map((k) => [k.name.toLowerCase(), k])),
+  };
+
+  const pptx = mode === 'weekly' ? buildWeeklyDeck(report, kpiMeta) : buildMonthlyDeck(report, kpiMeta);
   const buffer = (await pptx.write({ outputType: 'nodebuffer' })) as Buffer;
 
   const filename =
